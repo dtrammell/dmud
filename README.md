@@ -95,8 +95,9 @@ and a versioning policy are explicitly out of scope for now (tracked in
 [#20](https://github.com/dtrammell/dmud/issues/20)).
 
 **`examples/example_world.rb` itself is not packaged into the installed
-gem** — `dmud.gemspec`'s file list only ships `lib/**/*.rb` plus `LICENSE` and
-the two docs in `docs/`. To run the example world against an installed
+gem** — `dmud.gemspec`'s file list only ships `lib/**/*.rb` plus `LICENSE`,
+`README.md`, `docs/ARCHITECTURE.md`, and `docs/KNOWN_ISSUES.md`
+(`docs/DESIGN.md` is repository design documentation). To run the example world against an installed
 gem rather than `-Ilib`, keep a copy of `examples/example_world.rb` from a
 clone (it only needs `require 'dmud'` to find the installed gem).
 
@@ -215,6 +216,12 @@ code.
   (with `lib/dmud/` file paths), the movement sequence, the `Gate` model,
   command matching, the `Session` loop and its exit handling, the
   `$DEBUG` flag, and a map of the example world.
+- [docs/DESIGN.md](docs/DESIGN.md) — settled target architecture from the
+  Nov–Dec 2026 design discussions (`Realm`/`Region`/`Area` hierarchy and
+  `Node` hosting, `Client`/`Node` split and concurrency, `Gate` traversal
+  invariants, recursive `Container` Merkle manifests and three-party
+  handoffs, and generative `Area`s), separated from current code and
+  still-open questions.
 - [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — current limitations and
   quirks, grouped by area, each linking to its tracked issue.
 - [Issue tracker](https://github.com/dtrammell/dmud/issues) — the full,
