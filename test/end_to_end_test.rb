@@ -14,7 +14,7 @@ require_relative 'test_helper'
 require 'tmpdir'
 
 class EndToEndTest < DMUDTestCase
-	# TC-1502-113 (MIGRATED, superseded by TC-1697-096): full playthrough
+	# TC-1697-096 (also carries the migrated TC-1502-113): full playthrough
 	# through the real example-world process, $DEBUG off.
 	# Derivation: composite of #21 AC bullets, step-4 rulings, and #32
 	# AC-1/AC-5/AC-6: spawn describe via default_start (Game Lobby), the
@@ -52,7 +52,7 @@ class EndToEndTest < DMUDTestCase
 		refute_match(/\(ID:/, stdout)
 	end
 
-	# TC-1502-114 (MIGRATED, superseded by TC-1697-097): same playthrough,
+	# TC-1697-097 (also carries the migrated TC-1502-114): same playthrough,
 	# $DEBUG on, from the installed gem outside the repo.
 	# Derivation: same as TC-113 combined with TC-110's outside-repo
 	# requirement plus the Game Lobby spawn describe (#32 AC-1/AC-7).

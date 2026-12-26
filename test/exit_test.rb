@@ -1,5 +1,9 @@
 ###
 # Tests for exit handling: EOF and Ctrl-C with/without $DEBUG (#5).
+#
+# Also covers TC-1697-098 (Unchanged TC-1502-067..074): EOF and SIGINT exit
+# cleanly with status 0 and the pinned goodbye line in all four input
+# positions, with $DEBUG off and on, from tests/TEST-CASES-ISSUE-32.md.
 ###
 
 require_relative 'test_helper'

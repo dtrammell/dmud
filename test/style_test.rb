@@ -5,8 +5,11 @@
 require_relative 'test_helper'
 
 class StyleTest < DMUDTestCase
-	# TC-1502-099: no leading-space indentation under lib/, examples/, or test/.
-	# Derivation: RULING #9 (tabs only in all three directories).
+	# TC-1697-100 (also carries Unchanged TC-1502-099): tab-only leading
+	# indentation across every .rb file under lib/, examples/, and test/
+	# (including the new Milestone 1 test files).
+	# Derivation: AC-7 & Step 2 Design §1 ("Hard constraint: tab-only
+	# leading indentation").
 	def test_tabs_only_indentation
 		%w[lib examples test].each do |dir|
 			Dir.glob("#{dir}/**/*.rb").each do |path|
@@ -22,8 +25,10 @@ class StyleTest < DMUDTestCase
 		end
 	end
 
-	# TC-1502-100: .editorconfig exists at repo root.
-	# Derivation: #21 AC "an .editorconfig".
+	# TC-1697-101 (also carries Unchanged TC-1502-100..105): .editorconfig
+	# and typo-fix hygiene preserved.
+	# Derivation: Unchanged TC-1502-100..105 — indent_style = tab and zero
+	# regressions on any fixed typo.
 	def test_editorconfig_exists
 		assert File.exist?('.editorconfig')
 	end

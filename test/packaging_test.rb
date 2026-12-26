@@ -86,12 +86,15 @@ class PackagingTest < DMUDTestCase
 		Dir.glob('dmud-*.gem').each { |f| File.delete(f) }
 	end
 
-	# TC-1502-111: gemspec runtime dependencies are a superset of bare
-	# require calls in lib/.
-	# Derivation: required coverage "The gemspec's declared deps match what
-	# the code actually requires".
+	# TC-1697-102 (also carries Unchanged TC-1502-111): gemspec dependency
+	# and file-list accuracy — spec.files includes the new
+	# lib/dmud/realm.rb, bare requires are declared as runtime deps,
+	# reline is used directly, and zero readline references exist.
+	# Derivation: Unchanged TC-1502-111/112 + Step 2 Design §1 (realm.rb).
 	def test_gemspec_deps_match_requires
 		spec = Gem::Specification.load('dmud.gemspec')
+		assert_includes spec.files, 'lib/dmud/realm.rb',
+			'spec.files should ship the new lib/dmud/realm.rb'
 		declared = spec.runtime_dependencies.map(&:name)
 		stdlib_allowlist = %w[securerandom]
 		required = Dir.glob('lib/**/*.rb').flat_map do |path|
@@ -104,8 +107,8 @@ class PackagingTest < DMUDTestCase
 		end
 	end
 
-	# TC-1502-112: code requires reline and calls Reline.readline directly;
-	# readline/Readline absent.
+	# TC-1697-102 (continued, Unchanged TC-1502-112): code requires reline
+	# and calls Reline.readline directly; readline/Readline absent.
 	# Derivation: RULING #10 verbatim.
 	def test_reline_usage_no_readline
 		lib_and_examples = Dir.glob('lib/**/*.rb') + Dir.glob('examples/**/*.rb')
