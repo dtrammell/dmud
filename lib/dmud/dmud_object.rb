@@ -8,11 +8,23 @@
 
 require 'securerandom'
 
-class DMUDObject
-	attr_reader :id
+module DMUD
 
-	# Initialization
-	def initialize
-		@id = SecureRandom.uuid
+	# Root class for every DMUD engine object.  Its only contract is a fresh
+	# random UUID per instance.
+	class DMUDObject
+		attr_reader :id
+
+		# Initialization
+		#
+		# Inputs: none.  Any positional or keyword argument raises
+		# ArgumentError, which keeps every subclass's strict keyword-only
+		# constructor honest (issue #11, Q1, TC-1697-048).
+		#
+		# Output: returns a new DMUDObject.
+		# Side effects: draws one UUID from SecureRandom.
+		def initialize
+			@id = SecureRandom.uuid
+		end
 	end
 end
