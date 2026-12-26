@@ -1,5 +1,9 @@
 ###
 # Tests for exit handling: EOF and Ctrl-C with/without $DEBUG (#5).
+#
+# Also covers TC-1697-098 (Unchanged TC-1502-067..074): EOF and SIGINT exit
+# cleanly with status 0 and the pinned goodbye line in all four input
+# positions, with $DEBUG off and on, from tests/TEST-CASES-ISSUE-32.md.
 ###
 
 require_relative 'test_helper'
@@ -56,7 +60,7 @@ class ExitTest < DMUDTestCase
 	# TC-1502-071: EOF as the very first input.
 	# Derivation: #5 boundary + RULING #6.
 	def test_eof_first_input
-		stdout, stderr, status = run_example_world('')
+		stdout, _stderr, status = run_example_world('')
 		assert status.success?, "expected exit 0, got #{status.exitstatus}"
 		assert_equal 'Farewell, Leeroy Jenkins.', stdout.lines.last&.strip
 	end
@@ -64,7 +68,7 @@ class ExitTest < DMUDTestCase
 	# TC-1502-072: Ctrl-C as the very first input.
 	# Derivation: #5 boundary + RULING #6.
 	def test_ctrl_c_first_input
-		stdout, stderr, status = spawn_and_signal('')
+		stdout, _stderr, status = spawn_and_signal('')
 		assert status.success?, "expected exit 0, got #{status.exitstatus}"
 		assert_equal 'Farewell, Leeroy Jenkins.', stdout.lines.last&.strip
 	end

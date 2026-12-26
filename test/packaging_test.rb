@@ -1,5 +1,7 @@
 ###
-# Tests for gem packaging seam and dependency accuracy (#8, #20).
+# Tests for the gem packaging seam and dependency accuracy (#8, #20) —
+# migrated to the Milestone 1 DMUD::* namespace (SE run #1697 Step 5
+# Unit 1B).
 ###
 
 require_relative 'test_helper'
@@ -9,7 +11,7 @@ class PackagingTest < DMUDTestCase
 	# TC-1502-107: gem build dmud.gemspec succeeds.
 	# Derivation: #20 AC "gem build ... works locally".
 	def test_gem_build_succeeds
-		stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
+		_stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
 		assert status.success?, "gem build failed: #{stderr}"
 		assert Dir.glob('dmud-*.gem').any?, 'expected a .gem file to be produced'
 	ensure
@@ -21,7 +23,7 @@ class PackagingTest < DMUDTestCase
 	def test_gem_install_into_isolated_home
 		gem_file = build_gem
 		Dir.mktmpdir do |gem_home|
-			stdout, stderr, status = Open3.capture3(
+			_stdout, stderr, status = Open3.capture3(
 				'gem', 'install', '--install-dir', gem_home, gem_file, '--no-document'
 			)
 			assert status.success?, "gem install failed: #{stderr}"
@@ -31,9 +33,12 @@ class PackagingTest < DMUDTestCase
 		Dir.glob('dmud-*.gem').each { |f| File.delete(f) }
 	end
 
-	# TC-1502-109: require 'dmud' works from outside the repo using only the
-	# installed gem.
-	# Derivation: #20 AC "require 'dmud' works from outside the repo" + #8.
+	# TC-1502-109 (MIGRATED per Legacy Test Migration Inventory):
+	# OLD: `require 'dmud'; puts DMUDObject.new.id`
+	# NEW (superseded by TC-1697-007): uses DMUD::DMUDObject.new.id and
+	#      additionally verifies DMUD::Realm loads from the installed gem
+	#      with zero top-level constant leakage (AC-1, Q5).
+	# Derivation: #32 AC-1 + packaging seam.
 	def test_require_from_outside_repo
 		gem_file = build_gem
 		Dir.mktmpdir do |gem_home|
@@ -41,11 +46,15 @@ class PackagingTest < DMUDTestCase
 			Dir.mktmpdir do |cwd|
 				env = { 'GEM_HOME' => gem_home, 'GEM_PATH' => gem_home }
 				stdout, stderr, status = Open3.capture3(
-					env, 'ruby', '-e', "require 'dmud'; puts DMUDObject.new.id",
+					env, 'ruby', '-e',
+					"require 'dmud'; " \
+					"raise 'top-level Realm leak' if Object.const_defined?(:Realm, false); " \
+					"puts DMUD::DMUDObject.new.id; puts DMUD::Realm.new(name: 'Pkg').class.name",
 					chdir: cwd
 				)
 				assert status.success?, "require failed: #{stderr}"
-				assert_match(/\A[0-9a-f-]{36}\n\z/, stdout)
+				assert_match(/\A[0-9a-f-]{36}\n/, stdout)
+				assert_includes stdout, 'DMUD::Realm'
 			end
 		end
 	ensure
@@ -54,7 +63,9 @@ class PackagingTest < DMUDTestCase
 
 	# TC-1502-110: running the example world from outside the repo via the
 	# installed gem.
-	# Derivation: #20 AC + #8 + Conventions "Location:"-line assertion.
+	# Derivation: #20 AC + #8 + Conventions "Location:"-line assertion; the
+	# Milestone 1 world spawns in the Game Lobby and "move foyer" reaches
+	# the Foyer through the one-way Front Door (#13).
 	def test_example_world_from_outside_repo
 		gem_file = build_gem
 		Dir.mktmpdir do |gem_home|
@@ -75,12 +86,15 @@ class PackagingTest < DMUDTestCase
 		Dir.glob('dmud-*.gem').each { |f| File.delete(f) }
 	end
 
-	# TC-1502-111: gemspec runtime dependencies are a superset of bare
-	# require calls in lib/.
-	# Derivation: required coverage "The gemspec's declared deps match what
-	# the code actually requires".
+	# TC-1697-102 (also carries Unchanged TC-1502-111): gemspec dependency
+	# and file-list accuracy — spec.files includes the new
+	# lib/dmud/realm.rb, bare requires are declared as runtime deps,
+	# reline is used directly, and zero readline references exist.
+	# Derivation: Unchanged TC-1502-111/112 + Step 2 Design §1 (realm.rb).
 	def test_gemspec_deps_match_requires
 		spec = Gem::Specification.load('dmud.gemspec')
+		assert_includes spec.files, 'lib/dmud/realm.rb',
+			'spec.files should ship the new lib/dmud/realm.rb'
 		declared = spec.runtime_dependencies.map(&:name)
 		stdlib_allowlist = %w[securerandom]
 		required = Dir.glob('lib/**/*.rb').flat_map do |path|
@@ -93,8 +107,8 @@ class PackagingTest < DMUDTestCase
 		end
 	end
 
-	# TC-1502-112: code requires reline and calls Reline.readline directly;
-	# readline/Readline absent.
+	# TC-1697-102 (continued, Unchanged TC-1502-112): code requires reline
+	# and calls Reline.readline directly; readline/Readline absent.
 	# Derivation: RULING #10 verbatim.
 	def test_reline_usage_no_readline
 		lib_and_examples = Dir.glob('lib/**/*.rb') + Dir.glob('examples/**/*.rb')
@@ -111,13 +125,13 @@ class PackagingTest < DMUDTestCase
 	private
 
 	def build_gem
-		stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
+		_stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
 		assert status.success?, "gem build failed: #{stderr}"
 		Dir.glob('dmud-*.gem').first
 	end
 
 	def install_gem(gem_file, gem_home)
-		stdout, stderr, status = Open3.capture3(
+		_stdout, stderr, status = Open3.capture3(
 			'gem', 'install', '--install-dir', gem_home, gem_file, '--no-document'
 		)
 		assert status.success?, "gem install failed: #{stderr}"

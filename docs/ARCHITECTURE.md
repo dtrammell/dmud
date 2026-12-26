@@ -1,67 +1,116 @@
 # DMUD Architecture
 
-This document describes the classes as they exist in the code at commit
-`d34cfb5ae7c51efe96d005019785497350942d42` on
-`feature/issue-21-low-hanging-batch` (SE run #1502, tracked in
-[#21](https://github.com/dtrammell/dmud/issues/21): a batch that fixed
-#1-#9 and packaged the engine as a gem, [#20](https://github.com/dtrammell/dmud/issues/20)).
-It does not describe planned behavior; anything planned is called out
-explicitly, and every method's "returns"/"raises"/"prints" claim below was
-checked against the source in `lib/dmud/` or by actually running
+This document describes the classes as they exist in the code on branch
+`feature/issue-32-milestone-1-core-dsl` at implementation commit
+`a5dde347a782bf0f6b7028f6286396ba12582cc7` (SE run #1697, Milestone 1:
+[#32](https://github.com/dtrammell/dmud/issues/32) and
+[#33](https://github.com/dtrammell/dmud/issues/33), resolving
+[#11](https://github.com/dtrammell/dmud/issues/11),
+[#12](https://github.com/dtrammell/dmud/issues/12),
+[#13](https://github.com/dtrammell/dmud/issues/13),
+[#14](https://github.com/dtrammell/dmud/issues/14), and
+[#17](https://github.com/dtrammell/dmud/issues/17); building on SE run #1502,
+which fixed #1–#9 and packaged the engine as a gem,
+[#20](https://github.com/dtrammell/dmud/issues/20)). It does not describe
+unbuilt networking or cryptography features; anything planned for Milestones
+2–4 is called out explicitly (and specified in [docs/DESIGN.md](DESIGN.md)).
+Every method's signature, default, return value, raised error, and printed
+output below was verified directly against `lib/dmud/*.rb` or by running
 `examples/example_world.rb` and the `test/` suite.
 
-## Class hierarchy
+## Namespace & Class hierarchy
+
+Every engine class lives inside `module DMUD`. No top-level engine constants
+leak into `Object`. World scripts `require 'dmud'` and either qualify names
+(`DMUD::Realm`, `DMUD::Area`, ...) or `include DMUD`.
 
 ```mermaid
 classDiagram
-    class DMUDObject {
-        +String id
-    }
-    class Region {
-        +Hash metadata
-        +add_area(area) bool
-    }
-    class Area {
-        +Hash metadata
-        +Gate[] gates
-        +Object[] contents
-        +enter(object) bool
-        +exit(object, gate) bool
-        +describe() String
-        +add_gate(gate, visible) bool
-        +gate_lookup(name) Gate_or_nil
-    }
-    class Gate {
-        +Hash metadata
-        +Hash[] areas
-        +bool game_entrance
-        +bool visible
-        +enter(object)
-        +exit(destination) bool
-        +gate_specific()
-        +add_area(area, visibility)
-        +connection_label() String
-        +to_s() String
-        +inspect() String
-    }
-    class MobileObject {
-        +Hash metadata
-        +Area location
-        +message(message)
-        +move(gate)
-    }
-    class NPC
-    class MOB
-    class Item
-    class Player {
-        +query()
-        +command(command, hash, input)
-    }
-    class Session {
-        +Player player
-        +start()
+    namespace DMUD {
+        class DMUDObject {
+            +String id
+        }
+        class Realm {
+            +Hash metadata
+            +Hash rules
+            +Hash setting_schema
+            +Region[] regions
+            +Area default_start_area
+            +String blocked_gate_message
+            +add_region(region) bool
+            +register_default_start_area(area) bool
+            +validate_setting_value!(key, value) bool
+            +valid_setting_type?(type)$ bool
+            +setting_value_matches_type?(type, value)$ bool
+            +validate_schema!(schema)$ Hash
+            +deep_freeze(object)$ Object
+        }
+        class Region {
+            +Hash metadata
+            +Realm realm
+            +Area[] areas
+            +Hash settings
+            +add_area(area) bool
+            +set_setting(key, value) bool
+            +effective_setting(key) Object
+        }
+        class Area {
+            +Hash metadata
+            +Region region
+            +Hash settings
+            +bool default_start
+            +Gate[] gates
+            +Object[] contents
+            +realm() Realm
+            +default_start?() bool
+            +enter(object) bool
+            +describe() String
+            +set_setting(key, value) bool
+            +effective_setting(key) Object
+            +add_gate(gate, visible, enterable) bool
+            +gate_lookup(name) Gate_or_nil
+            +resolve_move_target(name) Array_or_nil
+        }
+        class Gate {
+            +Hash metadata
+            +Hash[] areas
+            +bool visible
+            +bool traversable
+            +bool locked
+            +add_area(area, visible, enterable) bool
+            +enter(object, destination) bool
+            +choose_interactive_destination(object, source_area) Area_or_nil
+            +gate_specific(object, source_area, destination_area)
+            +connection_label() String
+            +to_s() String
+            +inspect() String
+        }
+        class MobileObject {
+            +Hash metadata
+            +Area location
+            +bool movable
+            +bool carryable
+            +message(message)
+            +move(gate, destination) bool
+        }
+        class NPC
+        class MOB
+        class Item
+        class Player {
+            +message(message)
+            +prompt_input(prompt, add_history) String_or_nil
+            +query() Symbol_or_Object
+            +command(command, hash, input) Object
+        }
+        class Session {
+            +String id
+            +Hash metadata
+            +Player player
+            +start()
+        }
     }
 
+    DMUDObject <|-- Realm
     DMUDObject <|-- Region
     DMUDObject <|-- Area
     DMUDObject <|-- Gate
@@ -71,409 +120,517 @@ classDiagram
     MobileObject <|-- MOB
     MobileObject <|-- Item
     MobileObject <|-- Player
+    Realm "1" o-- "*" Region : owns
+    Realm "1" o-- "0..1" Area : default_start_area
     Region "1" o-- "*" Area : contains
     Area "*" o-- "*" Gate : connects via
     Session "1" o-- "1" Player : drives
 ```
 
-All seven classes inherit from `DMUDObject` (directly, or via
-`MobileObject`). Each class lives in its own file under `lib/dmud/`, loaded
-by `lib/dmud.rb` via `require_relative`:
+All eight concrete base classes (plus the three `MobileObject` subclasses
+`NPC`, `MOB`, `Item` and `Player`) inherit from `DMUD::DMUDObject`. Each
+file under `lib/dmud/` is loaded by `lib/dmud.rb` via `require_relative` in
+the order below:
 
-| Class | File |
+| Class(es) | File |
 | --- | --- |
-| `DMUDObject` | `lib/dmud/dmud_object.rb` |
-| `Region` | `lib/dmud/region.rb` |
-| `Area` | `lib/dmud/area.rb` |
-| `Gate` | `lib/dmud/gate.rb` |
-| `MobileObject`, `NPC`, `MOB`, `Item` | `lib/dmud/mobile_object.rb` |
-| `Player` | `lib/dmud/player.rb` |
-| `Session` | `lib/dmud/session.rb` |
+| `DMUD::DMUDObject` | `lib/dmud/dmud_object.rb` |
+| `DMUD::Realm` | `lib/dmud/realm.rb` |
+| `DMUD::Region` | `lib/dmud/region.rb` |
+| `DMUD::Area` | `lib/dmud/area.rb` |
+| `DMUD::Gate` | `lib/dmud/gate.rb` |
+| `DMUD::MobileObject`, `DMUD::NPC`, `DMUD::MOB`, `DMUD::Item` | `lib/dmud/mobile_object.rb` |
+| `DMUD::Player` | `lib/dmud/player.rb` |
+| `DMUD::Session` | `lib/dmud/session.rb` |
 
-**`lib/dmud/mobile_object.rb` defines the class `MobileObject`** — the file
-was renamed from the old `class_movable_object.rb` to match the class name
-(one class per file, file named after the class), and the class name itself
+**`lib/dmud/mobile_object.rb` defines `DMUD::MobileObject`** — the class name
 was deliberately kept as `MobileObject`, not changed to `MovableObject`.
 
-`Region` holds many `Area`s; an `Area` can be linked to many `Gate`s (and a
-`Gate` can link to more than one `Area`); a `Session` drives exactly one
-`Player`.
+Every `Region` belongs to exactly one `Realm`; every `Area` belongs to
+exactly one `Region` (and transitively exposes `.realm`); `Gate`s may link
+`Area`s only within the same `Realm`; a `Session` drives exactly one `Player`.
 
-## DMUDObject (`lib/dmud/dmud_object.rb`)
+## Constructors & keyword-argument DSL
 
-The root class. Every DMUD object is one of these, directly or by
-inheritance.
+All public constructors in Milestone 1 use **strict Ruby keyword arguments**
+([#11](https://github.com/dtrammell/dmud/issues/11), resolved). Positional or
+unknown keyword arguments raise `ArgumentError`. `DMUDObject#initialize`
+accepts zero arguments.
 
-- **Constructor:** `initialize()` — no arguments.
+## `DMUD::DMUDObject` (`lib/dmud/dmud_object.rb`)
+
+The root class. Every DMUD engine object inherits from it.
+
+- **Constructor:** `initialize()` — no arguments (any positional or keyword
+  argument raises `ArgumentError`).
 - **State:** sets `@id` to `SecureRandom.uuid` (a random UUID string).
-- **Public API:** `id` (reader) — returns the UUID string. That's the entire
-  class.
+- **Public API:** `id` (reader) — returns the UUID string.
 
-## Region (`lib/dmud/region.rb`)
+## `DMUD::Realm` (`lib/dmud/realm.rb`)
 
-A named container for `Area`s, for organizing a world (a server will
-usually have one `Region`).
+The root container for a world: owns `Region`s (and through them `Area`s),
+immutable core `rules`, the `setting_schema` that bounds `Region` and `Area`
+tier settings (Option A), the Realm's unique `default_start_area`, and the
+flavor message emitted when a linked `Gate` is not traversable.
 
-- **Constructor:** `initialize(name = 'New Region', description = '')`
-  - `name` (position 1, default `'New Region'`).
-  - `description` (position 2, default `''`), not currently displayed
-    anywhere.
-  - **Still plain positional arguments, not keyword arguments** — this batch
-    didn't touch constructor signatures, and `examples/example_world.rb`
-    no longer writes the misleading `name = 'Foyer'` fake-keyword style, but
-    the underlying constructors are unchanged; see
-    [#11](https://github.com/dtrammell/dmud/issues/11) (open).
-- **State:** `@metadata` (`:name`, `:description`); `@areas` starts empty.
+- **Constructor:**
+  ```ruby
+  initialize(
+    name: 'New Realm',
+    description: '',
+    rules: {},
+    setting_schema: {},
+    blocked_gate_message: 'A mysterious barrier prevents you from passing.'
+  )
+  ```
+- **State:**
+  - `@metadata` (`:name`, `:description`) — accessor.
+  - `@blocked_gate_message` — accessor.
+  - `@rules` — deep-frozen **in place** via `Realm.deep_freeze`, so any
+    post-construction mutation attempt (via the `Realm` or the caller's
+    retained reference) raises `FrozenError`.
+  - `@setting_schema` — validated via `Realm.validate_schema!` and
+    deep-frozen **in place**.
+  - `@regions` — starts empty (`[]`).
+  - `@default_start_area` — starts `nil`.
+- **Public instance API:**
+  - `rules`, `setting_schema`, `regions`, `default_start_area` (readers);
+    `metadata`, `blocked_gate_message` (accessors).
+  - `add_region(region)` — validates `region.is_a?(DMUD::Region)` and
+    `region.realm.equal?(self)` (otherwise raises `ArgumentError`). Appends
+    idempotently (no duplicates); returns `true`.
+  - `register_default_start_area(area)` — validates `area.is_a?(DMUD::Area)`
+    and enforces **at most one** default starting `Area` per `Realm` (raises
+    `ArgumentError` on a second claim, leaving the existing registration
+    intact). Sets `@default_start_area = area` and returns `true`.
+  - `validate_setting_value!(key, value)` — checks `key` exists in
+    `@setting_schema`, matches `:type` (`setting_value_matches_type?`), falls
+    within `:range` (skipped when absent or explicitly `nil`), and is in
+    `:in` (skipped when absent or explicitly `nil`; requires
+    `entry[:in].is_a?(Enumerable)` so a `String` cannot pass via substring
+    `include?`). Raises `ArgumentError` on any failure; returns `true` when
+    valid.
+- **Public class API (schema helpers shared with `Region` and `Area`):**
+  - `Realm.valid_setting_type?(type)` — `true` for `:boolean`, `Class`, or
+    `Module`; `false` otherwise.
+  - `Realm.setting_value_matches_type?(type, value)` — `:boolean` accepts
+    only literal `true` or `false` (never truthy stand-ins); `Class`/`Module`
+    uses `value.is_a?(type)`.
+  - `Realm.validate_schema!(schema)` — validates `schema` is a `Hash` of
+    `Symbol => Hash`, each entry has `:type` and `:default`, `:type` is
+    valid, `:default` conforms to its own `:type`/`:range`/`:in`, non-`nil`
+    `:range` is a `Range`, non-`nil` `:in` is `Enumerable`, and optional
+    `:area_override` is strictly `true` or `false`. Deep-freezes and returns
+    `schema`.
+  - `Realm.deep_freeze(object)` — recursively freezes `Hash` values and
+    `Array` elements in place, then freezes `object`.
+
+## `DMUD::Region` (`lib/dmud/region.rb`)
+
+A named container for `Area`s belonging to exactly one `Realm`, optionally
+carrying tier settings bounded by that `Realm`'s `setting_schema`.
+
+- **Constructor:**
+  ```ruby
+  initialize(
+    name: 'New Region',
+    realm:,
+    description: '',
+    settings: {}
+  )
+  ```
+  - `realm:` is **required** and must be a `DMUD::Realm` (raises
+    `ArgumentError` otherwise).
+  - Validates `settings` is a `Hash` and checks every pair with
+    `@realm.validate_setting_value!` **before** calling
+    `@realm.add_region(self)`, so a rejected `Region` never attaches.
+  - Stores `DMUD::Realm.deep_freeze(settings.dup)` so the caller's local hash
+    remains mutable while the `Region`'s copy cannot bypass validation.
 - **Public API:**
-  - `metadata` (accessor).
-  - `add_area(area)` — appends `area`, always returns `true`, no duplicate
-    check (calling it twice with the same `Area` adds it twice).
+  - `realm`, `areas`, `settings` (readers); `metadata` (accessor).
+  - `add_area(area)` — validates `area.is_a?(DMUD::Area)` and
+    `area.region.equal?(self)` (raises `ArgumentError` otherwise). Appends
+    idempotently (no duplicates); returns `true`.
+  - `set_setting(key, value)` — validates via
+    `@realm.validate_setting_value!(key, value)`, replaces `@settings` with a
+    new deep-frozen merged copy, returns `true`. Prior settings remain
+    untouched on `ArgumentError`.
+  - `effective_setting(key)` — raises `ArgumentError` on an unknown key;
+    returns `@settings[key]` if `@settings.key?(key)` (using `key?` so a
+    falsy `:boolean` override of `false` is never shadowed by a truthy
+    `Realm` default), else `@realm.setting_schema[key][:default]`.
 
-## Area (`lib/dmud/area.rb`)
+## `DMUD::Area` (`lib/dmud/area.rb`)
 
-A single place in the game: a room, a field, a grove. Areas hold `Gate`s
-(exits) and `contents` (objects currently inside, including the player).
+A single place in the game: a room, a field, a grove. Every `Area` belongs to
+a `Region` (and transitively a `Realm`), holds `Gate`s and `contents`,
+supports schema-bounded Area-tier overrides, and may claim the `Realm`'s
+unique `default_start` slot. The unused legacy `@proximity` instance variable
+has been removed ([#17](https://github.com/dtrammell/dmud/issues/17)).
 
-- **Constructor:** `initialize(name = 'New Area', region = nil, description = '')`
-  - `name` (position 1, default `'New Area'`).
-  - `region` (position 2, default `nil`) — if given, immediately calls
-    `region.add_area(self)`.
-  - `description` (position 3, default `''`).
-  - **Positional, not keyword** ([#11](https://github.com/dtrammell/dmud/issues/11), open).
-- **State:** `@metadata`; `@proximity = :local` (set but never read by
-  anything — still unused, [#17](https://github.com/dtrammell/dmud/issues/17), open);
-  `@gates` and `@contents` start empty. If `$DEBUG`, prints
-  `"Area '<name>' (ID:<uuid>) Initialized"`.
+- **Constructor:**
+  ```ruby
+  initialize(
+    name: 'New Area',
+    region:,
+    description: '',
+    settings: {},
+    default_start: false
+  )
+  ```
+  - `region:` is **required** and must be a `DMUD::Region`.
+  - Validates `settings` is a `Hash`, checks each pair with
+    `@region.realm.validate_setting_value!`, **and** requires
+    `setting_schema[key][:area_override] == true` (Option A tier policy).
+    Stores `DMUD::Realm.deep_freeze(settings.dup)`.
+  - Sets `@default_start = default_start ? true : false` and calls
+    `@region.realm.register_default_start_area(self)` **before** calling
+    `@region.add_area(self)`, so a rejected second `default_start` `Area`
+    never lingers in its `Region`.
+  - If `$DEBUG`, prints `"Area '<name>' (ID:<uuid>) Initialized"`.
 - **Public API:**
-  - `metadata`, `gates`, `contents` (accessors).
-  - `enter(object)` — sets `object.location = self`, appends to `@contents`,
+  - `region`, `settings`, `default_start` (readers); `metadata`, `gates`,
+    `contents` (accessors).
+  - `realm` — returns `@region.realm` (guaranteed non-`nil`).
+  - `default_start?` — returns `@default_start`.
+  - `enter(object)` — sets `object.location = self`, appends `object` to
+    `@contents` **idempotently** (`unless @contents.include?(object)`),
     messages `object` with `self.describe`, returns `true`.
-  - `exit(object, gate)` — removes `object` from `@contents`, then calls
-    `gate.enter(object)`, returns `true`. The object is still removed from
-    the area *before* the gate is asked to do anything, same as before this
-    batch; an exception from `gate.enter` still leaves the object's
-    `location` pointing at the old area while already removed from its
-    contents ([#14](https://github.com/dtrammell/dmud/issues/14), open — out
-    of scope for this batch).
-  - `describe` — builds the room text as a `String` (now built with
-    `String.new` so it's mutable even under frozen-string-literal settings).
-    **The ANSI clear-screen codes that used to live here are gone** — the
-    screen now clears at the *start* of a gate traversal instead (see
-    [Gate#enter](#gateenter-step-by-step) below); `describe` itself just
-    builds `"Location: <name>"` (plus `" (ID:<uuid>)"` only if `$DEBUG`), the
-    description, and, if `@contents` is non-empty, a `"<name> contains:"`
-    list with `"  * <item name>"` lines. **The per-item `(ID:...)` suffix is now
-    correctly gated on `$DEBUG`** (this was a bug before this batch,
-    [#3](https://github.com/dtrammell/dmud/issues/3), fixed).
-  - `add_gate(gate, visible = true)` — appends `gate` to `@gates`, calls
-    `gate.add_area(self, visible)`, returns `true`.
-  - `gate_lookup(name)` — case-insensitively searches every `Gate` attached
-    to this area, and every `Area` each of those gates connects to, for a
-    name match; returns the first matching `Gate`, or `nil`. Still ignores
-    the gate/area's `visible` flag entirely — an area hidden from the Exits
-    list is still reachable by name ([#13](https://github.com/dtrammell/dmud/issues/13),
-    open, see below).
+  - `describe` — builds the room description into a mutable `String.new`
+    buffer: `"Location: <name>"` (plus `" (ID:<uuid>)"` if `$DEBUG`), the
+    description, and (when `@contents` is non-empty) a `"<name> contains:"`
+    list with `"  * <item name>"` lines (plus `" (ID:<uuid>)"` if `$DEBUG`).
+  - `set_setting(key, value)` — validates value against the `Realm` schema
+    AND checks `setting_schema[key][:area_override] == true`, replaces
+    `@settings` with a new deep-frozen merged copy, returns `true`. Prior
+    settings remain untouched on `ArgumentError`.
+  - `effective_setting(key)` — three-tier lookup: **`Area` override ->
+    `Region` override -> `Realm` schema default**. Uses `Hash#key?` so
+    `false` shadows truthy lower-priority tiers; raises `ArgumentError` on an
+    unknown key.
+  - `add_gate(gate, visible: true, enterable: true)` — validates
+    `gate.is_a?(DMUD::Gate)` and checks **before any mutation** that every
+    `Area` already linked to `gate` belongs to the same `Realm` as
+    `self.realm` (raises `ArgumentError` otherwise). Appends `gate` to
+    `@gates` idempotently and calls
+    `gate.add_area(self, visible: visible, enterable: enterable)`; returns
+    `true`.
+  - `resolve_move_target(name)` — case-insensitive two-pass lookup:
+    1. **Pass 1 (connected non-source `Area` names):** returns
+       `[gate, entry[:object]]`. Skips `self` unless `gate.areas.count == 1`
+       (so `move <current area>` refuses instead of round-tripping, while a
+       1-area loop `Gate` still resolves to itself).
+    2. **Pass 2 (connected `Gate` names):** returns `[gate, nil]` so
+       `Gate#enter` decides destination (e.g. opening the `>2`-area menu).
+    3. Returns `nil` if nothing matched.
+  - `gate_lookup(name)` — thin wrapper over `resolve_move_target(name)` that
+    returns just the `Gate` or `nil`.
 
-## Gate (`lib/dmud/gate.rb`)
+*Note:* The legacy `Area#exit` method has been removed. `Gate#enter` now
+runs the entire pre-flight check before removing the traveler from
+`source_area.contents`, eliminating partial-mutation failures
+([#14](https://github.com/dtrammell/dmud/issues/14), resolved).
 
-A link that an object passes through to travel between `Area`s.
+## `DMUD::Gate` (`lib/dmud/gate.rb`)
 
-- **Constructor:** `initialize(name = 'New Gate')` — one positional argument
-  ([#11](https://github.com/dtrammell/dmud/issues/11), open).
-- **State:** `@metadata`; `@game_entrance = false`; `@visible = true`;
-  `@traversable = true` (checked by `enter`, but there is still no accessor,
-  so nothing in this codebase can ever set it to `false` —
-  [#17](https://github.com/dtrammell/dmud/issues/17), open); `@locked = false`
-  (still never read, no accessor — same issue); `@areas = []`.
-- **Public API:** `metadata`, `areas` (readers); `game_entrance`, `visible`
-  (accessors); `add_area(area, visibility)` (appends
-  `{ object: area, visible: visibility }`); `gate_specific` (empty hook for
-  a subclass to add custom traversal behavior — a lock check, a toll, flavor
-  text; no subclass exists in this codebase).
+A **stateless** link between one or more `Area`s in the same `Realm`
+([#12](https://github.com/dtrammell/dmud/issues/12), resolved). Per-traversal
+state (`object`, `source_area`, `destination_area`) lives strictly in method
+locals — never in instance variables — so concurrent or reentrant traversals
+through the same `Gate` cannot interfere.
 
-### Gate#enter step by step
+- **Constructor:**
+  ```ruby
+  initialize(
+    name: 'New Gate',
+    description: '',
+    visible: true,
+    traversable: true,
+    locked: false
+  )
+  ```
+  The legacy `game_entrance` flag/keyword is gone
+  ([#13](https://github.com/dtrammell/dmud/issues/13), resolved).
+- **Public API:**
+  - `metadata`, `areas` (readers).
+  - `visible`, `traversable`, `locked` (accessors — runtime-mutable flags,
+    [#17](https://github.com/dtrammell/dmud/issues/17), resolved).
+  - `add_area(area, visible: true, enterable: true)` — validates
+    `area.is_a?(DMUD::Area)` and checks **before mutation** that `area.realm`
+    matches every already-linked endpoint's `realm` (raises `ArgumentError`
+    otherwise). Appends `{ object: area, visible: visible, enterable: enterable }`
+    and returns `true`.
+  - `enter(object, destination: nil)` — atomic pre-flight traversal; returns
+    `true` on commit or `false` on any refusal (leaving `object.location` and
+    `source_area.contents` untouched).
+  - `choose_interactive_destination(object, source_area)` — resolves `>2`-area
+    destinations for `DMUD::Player`s via numbered menu using
+    `object.prompt_input("Destination (0 to cancel): ", add_history: false)`,
+    or refuses cleanly for non-`Player` `MobileObject`s.
+  - `gate_specific(object, source_area: nil, destination_area: nil)` —
+    subclass hook receiving traversal context as arguments; returning explicit
+    `false` aborts traversal in place before movement or the step-through line.
+  - `connection_label`, `to_s`, `inspect`.
 
-This batch reordered and re-messaged this method (tracked as part of
-[#7](https://github.com/dtrammell/dmud/issues/7) and [#19](https://github.com/dtrammell/dmud/issues/19), both now
-reflected below), so every step was re-read from the current source and
-re-confirmed by actually triggering a traversal with `$DEBUG` on (see the
-real transcript under [Session](#session-libdmudsessionrb) below):
+### `Gate#enter` step by step (atomic pre-flight)
 
-1. Sends the clear-screen/cursor-home ANSI codes (`\033[2J\033[H`) to the
-   traveling object **first**, before anything else — this now happens at
-   the *start* of the traversal rather than inside `Area#describe` (old
-   bug [#7](https://github.com/dtrammell/dmud/issues/7), fixed). Clear-on-enter
-   is a hardcoded interim default; making it a per-player setting is
-   [#19](https://github.com/dtrammell/dmud/issues/19) (open, future work).
-2. **If `@game_entrance` is true**, unconditionally overwrites the
-   traveling object's `location` with `@areas[0][:object]` — the first area
-   ever linked to this gate — regardless of where it actually was a moment
-   ago. Unchanged mechanism; still the source of
-   [#13](https://github.com/dtrammell/dmud/issues/13) (open, see below).
-3. Finds `@source_area` by matching the object's (possibly just-rewritten)
-   `location` against `@areas`; raises a plain `String` (a `RuntimeError`) if
-   none matches.
-4. If `@traversable` is false, messages and raises — still dead code,
-   nothing can set `@traversable` false ([#17](https://github.com/dtrammell/dmud/issues/17)).
-5. **If `$DEBUG`:** messages `"You have entered the '<name>' Gate [<connection_label>]"`
-   (uses the new `connection_label` method, below).
-6. Calls `self.gate_specific` (empty by default).
-7. Resolves `@destination_area` from `@areas.count`: 0 raises; 1 sets the
-   destination to the same area (a loop) **and messages `"This Gate seems to
-   only return to the Area you're leaving..."` right here**, after
-   `gate_specific` and before the step-through line; 2 picks whichever area
-   isn't the source; **more than 2 is still unimplemented** — the branch is
-   still an empty `# TODO`, `@destination_area` is left stale or `nil`, and
-   the eventual `exit(nil)` still fails with `NoMethodError`
-   ([#14](https://github.com/dtrammell/dmud/issues/14), open, confirmed by
-   running the test suite's `test_three_area_gate_unsupported`).
-8. **Always** messages `"You step through the <name>."` (this replaces the
-   old `"You traverse the gate..."` text).
-9. **If `$DEBUG`:** messages `"You have exited the '<name>' Gate [<connection_label>]"`.
-10. Calls `self.exit(@destination_area)`.
+All five pre-flight checks run **before** any clear-screen, traversal output,
+or `contents.delete`:
 
-`Gate#exit(destination)` is now simpler: it just sets
-`@object.location = destination` and calls `destination.enter(@object)` — it
-no longer sends its own message (the old `"You have exited the Gate"` text
-moved into `enter`, step 9 above, and only fires under `$DEBUG` now).
+1. **Movable check ([#17]):** if `!object.movable`, messages
+   `"You find yourself unable to move."` and returns `false`.
+2. **Non-empty check:** if `@areas.count < 1`, messages
+   `"This Gate has no connected Areas."` and returns `false`.
+3. **Linked-source check:** resolves `source_area = object.location`. If
+   `source_area` is not one of `@areas`, messages
+   `"You are not on a side of this Gate that you can traverse."` and returns
+   `false` (never raises).
+4. **Traversable then locked checks ([#17]):**
+   - If `!@traversable`, messages `source_area.realm.blocked_gate_message`
+     and returns `false`. (`traversable` is checked first so Realm flavor
+     wins when both flags block.)
+   - If `@locked`, messages `"The <name> is locked."` and returns `false`.
+5. **Destination resolution by arity & explicit target:**
+   - **1 `Area` (loop):** requires `@areas[0][:enterable]` (else messages
+     `"The passage cannot be entered from this side."` and returns `false`);
+     sets `destination_area = source_area`.
+   - **Explicit `destination:` given** (e.g. `move <area name>` on a 2- or
+     `>2`-area gate): must match a connected non-source endpoint with
+     `entry[:enterable] == true` (else messages
+     `"That destination is not enterable from here."` and returns `false`).
+   - **2 `Area`s, no explicit `destination:`:** picks the non-source endpoint;
+     must have `entry[:enterable] == true` (else messages
+     `"The passage cannot be entered from this side."` and returns `false`).
+   - **`>2` `Area`s, no explicit `destination:`:** calls
+     `choose_interactive_destination(object, source_area)`; returns `false`
+     if it returns `nil`.
+6. Sends ANSI clear-screen/cursor-home (`\033[2J\033[H`) to `object`.
+   (Clear-on-enter remains the hardcoded interim default until per-player
+   display preferences ship, [#19](https://github.com/dtrammell/dmud/issues/19).)
+7. **If `$DEBUG`:** messages
+   `"You have entered the '<name>' Gate [<connection_label>]"`.
+8. Calls `gate_specific(object, source_area: source_area, destination_area: destination_area)`.
+   If it returns explicit `false`, returns `false` immediately (no movement,
+   no step-through line).
+9. If `@areas.count == 1`, messages
+   `"This Gate seems to only return to the Area you're leaving..."`.
+10. Always messages `"You step through the <name>."`.
+11. **If `$DEBUG`:** messages
+    `"You have exited the '<name>' Gate [<connection_label>]"`.
+12. **Atomic commit:** `source_area.contents.delete(object)` followed by
+    `destination_area.enter(object)`; returns `true`.
 
-`Gate` still keeps `@object`, `@source_area`, and `@destination_area` as
-instance variables on the `Gate` itself rather than passing them as
-arguments, so it is still not safe for two travelers through the same gate
-at once ([#12](https://github.com/dtrammell/dmud/issues/12), open, out of
-scope for this batch).
+### `Gate#connection_label`, `#to_s`, `#inspect`
 
-### Gate#connection_label, #to_s, #inspect
-
-Three new methods, added so `$DEBUG` output and ad hoc inspection can
-describe a gate's connections without a world builder writing that logic
-themselves:
-
-- `connection_label` — `'(no areas)'` if `@areas` is empty; `'<name> (loop)'`
-  if there's exactly one area; otherwise every area's name, in the order
-  they were added, joined by `' <> '`, with `' (hidden)'` appended to any area
-  whose link was added with `visible: false`. A real run confirms the
-  format: the example world's entrance gate, whose Lobby side is added
-  with `visible: false` and whose Foyer side uses the default
-  `visible: true`, reports itself as exactly
-  `"Game Lobby (hidden) <> Foyer"`.
+- `connection_label` — `'(no areas)'` if empty; `'<name> (loop)'` for one
+  area; otherwise each area name in insertion order joined by `' <> '`, with
+  `' (hidden)'` appended when that endpoint has `visible: false`.
 - `to_s` — `"<name> [<connection_label>]"`.
-- `inspect` — `"#<Gate id=<id> name=<name> connections=<connection_label>>"`.
+- `inspect` — `"#<DMUD::Gate id=<id> name=<name> connections=<connection_label>>"`.
 
-## MobileObject (`lib/dmud/mobile_object.rb`)
+## `DMUD::MobileObject` (`lib/dmud/mobile_object.rb`)
 
-The base class for anything with a location inside an `Area`: players,
-NPCs, monsters, items.
+The base class for anything with a location inside an `Area`: players, NPCs,
+monsters, and items.
 
-- **Constructor:** `initialize(name, location, description = '')` — `name`
-  and `location` are still required positional arguments with no default
-  ([#11](https://github.com/dtrammell/dmud/issues/11), open).
-- **State:** `@metadata`; `@location`; `@movable = true` and
-  `@carryable = true` — still set but never checked by anything when
-  moving an object or trying to carry one
-  ([#17](https://github.com/dtrammell/dmud/issues/17), open).
-- **Public API:** `metadata`, `location` (accessors); `message(message)`
-  (empty no-op base — `Player` is the only subclass that overrides it);
-  `move(gate)` (calls `self.location.exit(self, gate)`).
+- **Constructor:**
+  ```ruby
+  initialize(
+    name:,
+    location:,
+    description: '',
+    movable: true,
+    carryable: true
+  )
+  ```
+  - `name:` and `location:` are **required keywords**. `location:` must be a
+    `DMUD::Area` (raises `ArgumentError` otherwise).
+  - Registers `self` into `location.contents` **idempotently and silently**
+    (does not call `Area#enter`, so construction never emits room text).
+- **Public API:**
+  - `metadata`, `location`, `movable`, `carryable` (accessors,
+    [#17](https://github.com/dtrammell/dmud/issues/17)).
+  - `message(message)` — empty no-op base (`Player` overrides it).
+  - `move(gate, destination: nil)` — validates `gate.is_a?(DMUD::Gate)`
+    (raises `ArgumentError` otherwise). Checks `@movable` **before** calling
+    `gate.enter` (so `Gate` subclass hooks never fire for a rooted traveler),
+    emitting `"You find yourself unable to move."` and returning `false` if
+    rooted. Otherwise delegates to `gate.enter(self, destination: destination)`.
 
-### NPC, MOB, Item (fixed — #1)
+### `DMUD::NPC`, `DMUD::MOB`, `DMUD::Item`
 
-```ruby
-class NPC < MobileObject
-	def initialize(*args)
-		super(*args)
-		@carryable = false
-	end
-end
+Each subclass exposes the same strict keyword arguments and forwards them via
+`super`, differing only in its default `carryable:` value (all overridable
+at construction or at runtime via the `carryable=` accessor):
 
-class MOB < MobileObject
-	def initialize(*args)
-		super(*args)
-		@carryable = false
-	end
-end
+| Subclass | Default `carryable:` | Default `movable:` |
+| --- | --- | --- |
+| `DMUD::NPC` | `false` | `true` |
+| `DMUD::MOB` | `false` | `true` |
+| `DMUD::Item` | `true` | `true` |
 
-class Item < MobileObject
-	def initialize(*args)
-		super(*args)
-		@carryable = true
-	end
-end
-```
-
-Each subclass now takes `*args` and forwards them with `super(*args)`,
-instead of the old bare, zero-argument `initialize` that swallowed
-whatever was passed to `.new` and called a bare `super` with nothing.
-`Item.new("Sword", area)`, `NPC.new("Bob", area)`, and `MOB.new("Rat", area)`
-all now succeed (confirmed by the passing `ConstructionTest` suite); the
-old `ArgumentError` on construction is gone
-([#1](https://github.com/dtrammell/dmud/issues/1), fixed). `carryable` is
-still not an exposed constructor parameter — a 4th positional argument
-still raises `ArgumentError` rather than letting a caller override it.
-
-## Player (`lib/dmud/player.rb`)
+## `DMUD::Player` (`lib/dmud/player.rb`)
 
 A `MobileObject` driven by a human at a terminal.
 
-- **Constructor:** `initialize(name, location, description = '')` — same
-  signature as before, still positional
-  ([#11](https://github.com/dtrammell/dmud/issues/11), open).
-- **Reline, not Readline.** The file now `require`s `'reline'` and calls
-  `Reline.readline` / `Reline.completion_append_character` /
-  `Reline.completion_proc` directly. The old `Readline` compatibility
-  module is not referenced anywhere in `lib/` or `examples/` (confirmed by
-  the passing `PackagingTest#test_reline_usage_no_readline`).
-- **State — command patterns:** a frozen, class-level
-  `COMMAND_PATTERNS` constant (previously a per-instance `@commands` hash
-  built fresh in `initialize`) with four word-boundary, case-insensitive
-  regexes — see [Command matching](#command-matching) below. **The old
-  `:somecommand` catch-all entry, whose empty `//` pattern matched every
-  input, is gone** ([#2](https://github.com/dtrammell/dmud/issues/2), fixed).
+- **Constructor:**
+  ```ruby
+  initialize(
+    name:,
+    location:,
+    description: '',
+    movable: true,
+    carryable: false
+  )
+  ```
+  Sets up `@commands = COMMAND_PATTERNS.dup` and configures `Reline`
+  tab-completion (`Reline.completion_append_character = ' '` and
+  `Reline.completion_proc`).
+- **Reline, not Readline:** requires `'reline'` directly; the legacy
+  `Readline` module is unused.
 - **Public API:**
-  - `message(message)` — `puts message`, unchanged, still the only
-    working `message` implementation in the class hierarchy.
-  - `query` — prints a blank line with its own `puts`, **separate** from
-    the prompt string (old bug [#6](https://github.com/dtrammell/dmud/issues/6),
-    fixed — no more embedded `\n` inside the prompt). Then: if
-    `$stdout.tty?`, reads with `Reline.readline("<name>: Command> ", true)`;
-    otherwise (piped input, the common case for scripted runs), it
-    `print`s the prompt itself, reads with plain `$stdin.gets`, and `puts`
-    an extra newline — this avoids `Reline` erroring or misbehaving
-    against a non-TTY stdin. If input is `nil` (EOF), returns `:eof` — in
-    practice `Session#start` now checks `$stdin.eof?` before ever calling
-    `query` (see [Session](#session-libdmudsessionrb) below), so this branch
-    is a defensive fallback rather than the primary EOF path. Otherwise:
-    prints `"Input: '<input>'"` if `$DEBUG` (unchanged); **strips leading
-    and trailing whitespace from the input** (new,
-    [#4](https://github.com/dtrammell/dmud/issues/4), fixed); then checks
-    each command pattern in order and, on the first match, prints a
-    `MATCH!!!` line if `$DEBUG`, dispatches via `self.command`, and
-    **stops** — it no longer keeps checking every remaining pattern
-    ([#2](https://github.com/dtrammell/dmud/issues/2), fixed, confirmed by a
-    real debug-mode run showing exactly one `MATCH!!!` line per command).
-    If nothing matched, sends `"Invalid Command"` — reachable now that
-    there's no catch-all to swallow it.
-  - `command(command, hash, input)` — for `:move`, extracts the area name
-    with `input.sub(hash[:match], '').strip` (replacing the old
-    capture-everything-after-the-first-space approach); **if the result is
-    empty, sends exactly `"Move where?"` and returns `false`** (new,
-    [#4](https://github.com/dtrammell/dmud/issues/4), fixed — this is what
-    bare `move`/`m` now does, instead of simply failing to match at all).
-    Otherwise looks up a `Gate` with `self.location.gate_lookup(area)` and
-    moves there, or sends `"Area '<name>' not accessible from here."`
-    (text unchanged) if none is found. `:say`, `:look`, and `:inventory` now
-    have **explicit branches** in the dispatch (they used to fall through
-    with no branch at all), but those branches just `return true` — they
-    still produce no player-visible output
-    ([#15](https://github.com/dtrammell/dmud/issues/15), open, unchanged
-    user-visible behavior, confirmed by the passing `CommandsTest` suite).
-    `:custom` remains an empty, unused stub for a possible future
-    player-macro system.
+  - `message(message)` — `puts message`.
+  - `prompt_input(prompt, add_history: false)` — **single shared interactive
+    input seam** used by both `#query` (`add_history: true`) and the
+    `>2`-area `Gate` destination menu (`add_history: false`). When
+    `$stdout.tty?` is true, delegates to `Reline.readline(prompt, add_history)`;
+    otherwise prints `prompt`, reads `$stdin.gets`, emits a newline via
+    `puts`, and chomps the terminator so both branches return a terminator-free
+    `String` or `nil` on EOF.
+  - `query` — prints a blank line separately from the prompt, calls
+    `prompt_input("<name>: Command> ", add_history: true)`, returns `:eof`
+    on `nil` (the primary Ctrl-D EOF path on interactive TTYs,
+    [#33](https://github.com/dtrammell/dmud/issues/33)), logs `$DEBUG` input
+    line if enabled, strips whitespace, iterates `@commands` stopping at the
+    first match, and emits `"Invalid Command"` if none matched.
+  - `command(command, hash, input)`:
+    - `:move` — strips matched verb, emits `"Move where?"` and returns
+      `false` if empty; otherwise prints `$DEBUG` line if enabled and calls
+      `self.location.resolve_move_target(target)`. If found, unpacks
+      `gate, destination = resolved` and calls
+      `self.move(gate, destination: destination)`. If `nil`, emits
+      `"Area '<target>' not accessible from here."` and returns `false`.
+    - `:say`, `:look`, `:inventory` — explicit branches returning `true`
+      (still no-ops, [#15](https://github.com/dtrammell/dmud/issues/15), open).
+    - `:custom` — unused placeholder stub.
 
-## Session (`lib/dmud/session.rb`)
+## `DMUD::Session` (`lib/dmud/session.rb`)
 
-Ties one `Player` to a running game loop.
+Ties one `DMUD::Player` to a running game loop.
 
-- **Constructor:** `initialize(player, start_location)` — **unchanged**:
-  still calls `self.start` itself, so `Session.new` still never returns
-  while the game is running
-  ([#16](https://github.com/dtrammell/dmud/issues/16), open, explicitly out
-  of scope for this batch).
-- `start` — same per-turn Exits-message logic as before (unchanged), but
-  now, before calling `@player.query`, it checks `if $stdin.eof?` and, if
-  so, calls a new private `exit_cleanly` method and returns instead of
-  calling `query` on exhausted input (old crash,
-  [#5](https://github.com/dtrammell/dmud/issues/5), fixed for the EOF
-  path). The whole loop is wrapped in `rescue Interrupt => e`, which also
-  calls `exit_cleanly` (fixed for the Ctrl-C path). `sleep 1` after every
-  turn is still present, unchanged.
-- `exit_cleanly(reason: nil, exception: nil)` (new, private): if `$DEBUG`,
-  prints the EOF `reason` text plus Ruby's own `caller` backtrace (there's
-  no exception object for EOF), or the `exception`'s class/message plus
-  its real `.backtrace` (for `Interrupt`), followed by the session name,
-  the player name, and the player's current location name. **Then,
-  always, regardless of `$DEBUG`**, prints `"Farewell, <player name>."` and
-  calls `exit 0`.
+- **Constructor:**
+  ```ruby
+  initialize(
+    player:,
+    start_location: nil,
+    realm: nil,
+    name: 'My Session',
+    autostart: true
+  )
+  ```
+  - `player:` is **required** and must be a `DMUD::Player` (raises
+    `ArgumentError` otherwise).
+  - **Starting `Area` resolution:** `start_location:` ->
+    `realm.default_start_area` (if `realm:` given) -> `player.location`.
+  - If a starting `Area` resolves, removes `player` from any different
+    previous `Area#contents` first (preventing stale registrations) and calls
+    `start_area.enter(player)` (idempotent on membership, emits the initial
+    room description exactly once).
+  - Calls `self.start if autostart`. Passing `autostart: false` returns
+    immediately for inspection or testing; the default remains `true`
+    (blocking single-player loop until Milestone 2's `Client`/`Node` split,
+    [#16](https://github.com/dtrammell/dmud/issues/16)).
+- **`start`:**
+  - Lists `Exits:` using a mutable `String.new("Exits:\n")` buffer. Honors
+    each endpoint's `visible:` flag **literally**: a `visible: true,
+    enterable: false` endpoint still appears in `Exits:` (moving into it
+    refuses cleanly), while `visible: false` endpoints are omitted. Excludes
+    the player's current `Area`.
+  - **EOF handling ([#33]):** checks `if !$stdin.tty? && $stdin.eof?` before
+    calling `@player.query`. On a real terminal device, `IO#eof?` blocks
+    waiting for a byte before reporting anything, which previously hung the
+    game before drawing the prompt; guarding it with `!$stdin.tty?` lets
+    non-TTY pipes exit immediately at EOF while real TTYs draw the prompt first
+    and exit cleanly when `Reline.readline` returns `nil` on Ctrl-D (reported
+    by `#query` as `:eof`).
+  - Sleeps 1 second between turns. Wraps the loop in `rescue Interrupt => e`
+    to call `exit_cleanly(exception: e)`.
+- **`exit_cleanly(reason: nil, exception: nil)` (private):** when `$DEBUG`
+  is on, prints the EOF reason + `caller` (or exception class/message +
+  backtrace), then session name, player name, and current location name.
+  Always prints `"Farewell, <player name>."` and calls `exit 0`.
 
-A real `$DEBUG`-on run (`ruby -d -Ilib examples/example_world.rb`, one
-`move foyer` command, then EOF) shows the exact order described above:
+A real `$DEBUG`-on piped run (`ruby -d -Ilib examples/example_world.rb`,
+one `move foyer` command, then EOF) produces:
 
-```
+```text
 EOF (end of input)
-/home/nova/dmud/lib/dmud/session.rb:46:in 'block in Session#start'
-/home/nova/dmud/lib/dmud/session.rb:32:in 'Kernel#loop'
-/home/nova/dmud/lib/dmud/session.rb:32:in 'Session#start'
-/home/nova/dmud/lib/dmud/session.rb:25:in 'Session#initialize'
-examples/example_world.rb:75:in '<main>'
+/home/nova/.openclaw/workspace/dmud-se-1697/lib/dmud/session.rb:113:in 'block in DMUD::Session#start'
+/home/nova/.openclaw/workspace/dmud-se-1697/lib/dmud/session.rb:82:in 'Kernel#loop'
+/home/nova/.openclaw/workspace/dmud-se-1697/lib/dmud/session.rb:82:in 'DMUD::Session#start'
+/home/nova/.openclaw/workspace/dmud-se-1697/lib/dmud/session.rb:72:in 'DMUD::Session#initialize'
+examples/example_world.rb:93:in '<main>'
 Session: My Session
 Player:  Leeroy Jenkins
 Location: Foyer
 Farewell, Leeroy Jenkins.
 ```
 
-Both the EOF path and the `Interrupt`/Ctrl-C path were also directly
-re-confirmed by the passing `ExitTest` suite, which spawns the example
-world as a real subprocess and sends it an actual EOF or `SIGINT`.
-
 ## The Gate model
 
 ### One-area loop
 
-Unchanged mechanism: a `Gate` with exactly one linked `Area` sends you
-back to where you started, now with the loop message printed between
-`gate_specific` and the step-through line (see step 7 above). Nothing in
-`examples/example_world.rb` builds one of these.
+A `Gate` with exactly one linked `Area` sends the traveler back to that same
+`Area` (provided that endpoint has `enterable: true`), printing
+`"This Gate seems to only return to the Area you're leaving..."` between
+`gate_specific` and the step-through line.
 
 ### Two-area normal case
 
-Unchanged: the common case, used by every gate in the example world except
-the entrance; whichever area you weren't already in becomes the
-destination.
+The standard case: picks whichever linked endpoint is not the source `Area`,
+refusing cleanly in place if that endpoint has `enterable: false`.
 
-### More than two areas: still unimplemented
+### More than two areas (hub / portal)
 
-Still an empty `# TODO` branch; still crashes with `NoMethodError` on use
-([#14](https://github.com/dtrammell/dmud/issues/14), open, out of scope
-for this batch, confirmed still broken by the passing
-`test_three_area_gate_unsupported` test, which expects exactly that
-error).
+Implemented in Milestone 1 ([#14](https://github.com/dtrammell/dmud/issues/14),
+resolved):
 
-### Per-side visibility
+- If the traveler typed a specific connected non-source `Area` name (e.g.
+  `move east wing`), `resolve_move_target` passes `destination: east_wing`
+  directly and skips the menu (still enforcing `enterable: true`).
+- If the traveler typed the `Gate`'s name (so `destination:` is `nil`),
+  `choose_interactive_destination` filters endpoints to
+  `!source && visible && enterable`. If none qualify, it refuses cleanly.
+  If the traveler is a non-`Player` `MobileObject`, it emits
+  `"It cannot choose a destination on its own."` and returns `nil` without
+  reading `$stdin`. For a `Player`, it prints a numbered menu and reads via
+  `prompt_input("Destination (0 to cancel): ", add_history: false)`; `nil`,
+  blank, non-numeric, out-of-range, and `0` all cancel cleanly in place
+  (`"You decide to stay where you are."`).
 
-Unchanged mechanism: each time an `Area` is linked to a `Gate` (via
-`Area#add_gate(gate, visible = true)`), that specific area-to-gate link
-gets its own `visible` flag. The Exits list only names an area if **that
-area's own link entry** is visible — it does not matter which area you're
-currently standing in. A link added with `visible: false` never appears
-in *anyone's* Exits list, while the *other* end of the same gate can still
-appear from elsewhere if its own link is visible. `Area#gate_lookup`
-ignores this flag entirely, so a hidden area is still reachable by name
-([#13](https://github.com/dtrammell/dmud/issues/13), open). This is how the
-Secret Room works: its link is `visible: false`, so it never appears in
-the Foyer's Exits list, but `move secret room` from the Foyer still works
-(confirmed by a real run — see the transcript in the
-[README](../README.md#commands-you-can-type-today)).
+### Per-endpoint visibility & enterability
 
-### The game-entrance gate ("Front Door")
+Each `add_gate` / `add_area` call records independent `visible:` and
+`enterable:` booleans on that `Area` endpoint:
 
-The example world's entrance gate is now named `"Front Door"` (it was
-`"Game Entrance"` before this batch; the *area* names — Game Lobby, Foyer,
-Grand Hall, Stairs, Secret Room — are unchanged). The mechanism is
-unchanged: because a freshly created object has no previous `Area` to
-have exited from, `Gate#enter`'s `game_entrance` branch unconditionally
-overwrites the traveling object's `location` with `@areas[0][:object]` —
-the Lobby, since it's linked to this gate before the Foyer is — before
-resolving a destination. This still means the same gate re-fudges the
-location on *every* traversal, not just the first: a player standing in
-the Foyer who issues `move game lobby` still gets routed back to the
-Foyer, with no error, because entering the gate first forces their
-location to the Lobby and then immediately resolves the only other linked
-area (the Foyer) as the destination
-([#13](https://github.com/dtrammell/dmud/issues/13), open, confirmed still
-present by the passing `test_entrance_round_trip_unchanged` and
-`test_move_foyer_while_in_foyer` tests). If your world has an entrance gate
-like this one, don't also link it to a second, already-reachable area, or
-route players to it other than on first connection.
+- `visible:` controls whether the endpoint appears in `Exits:` listings
+  (honored literally even when `enterable: false`) and whether it appears in
+  `>2`-area destination menus (which require `visible && enterable`).
+- `enterable:` controls whether travelers may move **into** that endpoint.
+  - `visible: false, enterable: true` — secret passage (omitted from `Exits:`,
+    still reachable by `move <area name>`, like the example world's Secret
+    Room).
+  - `visible: false, enterable: false` — hidden one-way exit (omitted from
+    `Exits:` and refuses traversal, like the Game Lobby side of the example
+    world's Front Door).
+  - `visible: true, enterable: false` — visible barrier (listed in `Exits:`,
+    refuses traversal in place).
+
+The legacy `@game_entrance` workaround is gone
+([#13](https://github.com/dtrammell/dmud/issues/13), resolved). New players
+spawn cleanly into the `Realm`'s `default_start: true` `Area`, and the
+example world's `Front Door` is simply a one-way gate whose Game Lobby side
+is `visible: false, enterable: false`.
 
 ## Movement sequence
 
@@ -486,162 +643,125 @@ sequenceDiagram
     participant DestArea as Area (destination)
 
     Human->>Player: "move foyer"
-    Player->>Player: query() strips input, matches the :move pattern, stops
+    Player->>Player: query() strips input, matches :move, stops
     Player->>Player: command(:move, hash, input)
-    Player->>SourceArea: gate_lookup("foyer")
-    SourceArea-->>Player: Gate (or nil -> "Area '...' not accessible from here.")
-    Player->>Player: move(gate)  [MobileObject#move]
-    Player->>SourceArea: exit(self, gate)  [Area#exit]
-    SourceArea->>SourceArea: contents.delete(self)
-    SourceArea->>Gate: enter(self)  [Gate#enter]
+    Player->>SourceArea: resolve_move_target("foyer")
+    SourceArea-->>Player: [Gate, DestArea] (or [Gate, nil], or nil -> "Area '...' not accessible from here.")
+    Player->>Player: move(gate, destination: DestArea) [MobileObject#move]
+    Player->>Player: checks @movable (refuses before touching Gate if false)
+    Player->>Gate: enter(self, destination: DestArea) [Gate#enter, stateless]
+    Gate->>Gate: pre-flight (movable, arity >= 1, linked source, traversable, locked, destination enterable / menu)
     Gate->>Player: message(ANSI clear-screen)
-    Gate->>Player: message("entered" line)  [$DEBUG only]
-    Gate->>Gate: gate_specific
+    Gate->>Player: message("entered" line) [$DEBUG only]
+    Gate->>Gate: gate_specific(self, source_area:, destination_area:)
+    Note over Gate: explicit false aborts here with zero movement
     Gate->>Player: message("You step through the <name>.")
-    Gate->>Player: message("exited" line)  [$DEBUG only]
-    Gate->>Gate: exit(destination)  [Gate#exit]
-    Gate->>DestArea: enter(self)  [Area#enter]
-    DestArea->>DestArea: contents << self
+    Gate->>Player: message("exited" line) [$DEBUG only]
+    Gate->>SourceArea: contents.delete(self)
+    Gate->>DestArea: enter(self) [Area#enter, idempotent]
     DestArea-->>Player: message(describe)
 ```
 
 ## Command matching
 
-`Player::COMMAND_PATTERNS` (`lib/dmud/player.rb`):
+`DMUD::Player::COMMAND_PATTERNS` (`lib/dmud/player.rb`):
 
 | Key | Type | Regex | Notes |
 | --- | --- | --- | --- |
-| `:move` | `:extended` | `/^(m\|move\|go\|walk\|run)\b/i` | Case-insensitive, word-boundary. Bare `move`/`m`/etc. with nothing after it matches and prints exactly `"Move where?"`. |
-| `:say` | `:extended` | `/^(s\|say\|talk\|yell)\b/i` | Matches (including bare `say`), but `command`'s `:say` branch is a no-op ([#15](https://github.com/dtrammell/dmud/issues/15), open). |
+| `:move` | `:extended` | `/^(m\|move\|go\|walk\|run)\b/i` | Case-insensitive, word-boundary. Bare verb emits `"Move where?"`. Resolves connected non-source `Area` names or connected `Gate` names. |
+| `:say` | `:extended` | `/^(s\|say\|talk\|yell)\b/i` | Matches (including bare `say`), still a no-op ([#15](https://github.com/dtrammell/dmud/issues/15), open). |
 | `:look` | `:extended` | `/^(l\|look\|inspect)\b/i` | Matches (including bare `look`), still a no-op ([#15](https://github.com/dtrammell/dmud/issues/15), open). |
 | `:inventory` | `:extended` | `/^(i\|inventory)\b/i` | Matches (including bare `i`), still a no-op ([#15](https://github.com/dtrammell/dmud/issues/15), open). |
 
-The word-boundary (`\b`) means `lookout`, `items`, and `moved` do **not**
-match their respective commands and fall through to `"Invalid Command"`
-instead. **There is no more catch-all entry** — the old `:somecommand`
-placeholder with the empty `//` pattern is gone
-([#2](https://github.com/dtrammell/dmud/issues/2), fixed) — and `query`
-now stops checking after the first match, so a command is dispatched at
-most once per input, never twice. `:custom` is still a third
-`hash[:type]` value handled (as an empty stub) in `command`, for a possible
-future player-macro system; no entry in `COMMAND_PATTERNS` uses it.
+Word boundaries prevent prefix collisions (`lookout`, `items`, `moved` all
+fall through to `"Invalid Command"`). `query` stops at the first match.
 
 ## The Session loop
 
-See [Session](#session-libdmudsessionrb) above for the full per-turn
-behavior. `Session.new` still never returns while the game runs
-([#16](https://github.com/dtrammell/dmud/issues/16), open), and the loop
-still sleeps one second after every turn. The loop now exits cleanly
-(status `0`, a goodbye message) on EOF or Ctrl-C instead of crashing.
+See [`DMUD::Session`](#dmudsession-libdmudsessionrb) above for the full
+per-turn behavior. Passing `autostart: false` returns immediately after
+placing the player in the resolved starting `Area`; the default
+`autostart: true` still runs the blocking single-player loop with `sleep 1`
+until Milestone 2's `Client`/`Node` split
+([#16](https://github.com/dtrammell/dmud/issues/16), open). Both EOF (non-TTY
+pipe and interactive TTY Ctrl-D, [#33](https://github.com/dtrammell/dmud/issues/33))
+and `Interrupt` (Ctrl-C) exit cleanly with status `0` and a goodbye message.
 
 ## The `$DEBUG` flag
 
 Counting every runtime `if $DEBUG` / `... if $DEBUG` check in `lib/dmud/*.rb`
-via `grep -n 'DEBUG' lib/dmud/*.rb` (and excluding the handful of comment
-lines that merely *describe* `$DEBUG` behavior, such as the traversal-order
-comment above `Gate#enter`), `$DEBUG` is checked in **11 places**:
+via `grep -n 'DEBUG' lib/dmud/*.rb` (excluding comment lines), `$DEBUG` is
+checked in **11 places**:
 
-1. `Area#initialize` (`area.rb:34`) — the
-   `"Area '<name>' (ID:<uuid>) Initialized"` line (unchanged from before
-   this batch).
-2. `Area#describe` (`area.rb:73`) — the area's own `(ID:<uuid>)` suffix
-   after `"Location: <name>"` (unchanged, already correct before this
-   batch).
-3. `Area#describe` (`area.rb:78`) — the per-item `(ID:<uuid>)` suffix in
-   the contents listing. **This used to print unconditionally; it's now
-   correctly gated** ([#3](https://github.com/dtrammell/dmud/issues/3),
-   fixed).
-4. `Gate#enter` (`gate.rb:76`) — the `"You have entered the '<name>' Gate
-   [...]"` line (new this batch).
-5. `Gate#enter` (`gate.rb:107`) — the `"You have exited the '<name>' Gate
-   [...]"` line (new this batch). **This line is inside `Gate#enter`
-   itself, right before it calls `self.exit(@destination_area)` — not
-   inside the separate `Gate#exit` method**, which has no `$DEBUG` check
-   of its own.
-6. `Player#query` (`player.rb:98`) — the `"Input: '<input>'"` line
-   (unchanged, already correct before this batch).
-7. `Player#query` (`player.rb:106`) — the
-   `"Processing command '<key>'..."` line printed for every command-table
-   entry checked, whether or not it ends up matching.
-8. `Player#query` (`player.rb:108`) — the `MATCH!!!` line printed on a
-   successful match. **This used to print unconditionally (there was no
-   guard at all); it's now correctly gated**
-   ([#3](https://github.com/dtrammell/dmud/issues/3), fixed).
-9. `Player#query` (`player.rb:113`) — the `"  No match (...)"` line
-   printed for every command-table entry that does *not* match before the
-   first one that does.
-10. `Player#command` (`player.rb:142`) — the `"Moving to Area '<name>'"`
-    line printed while handling a `:move` command, just before the
-    `gate_lookup` call.
-11. `Session#exit_cleanly` (`session.rb:69`) — the whole EOF/Interrupt
-    debug dump (reason or exception, backtrace, session/player/location
-    state) that prints before the always-on goodbye line (new this batch,
-    part of [#5](https://github.com/dtrammell/dmud/issues/5)'s fix).
+1. `Area#initialize` (`lib/dmud/area.rb:89`) —
+   `"Area '<name>' (ID:<uuid>) Initialized"`.
+2. `Area#describe` (`lib/dmud/area.rb:138`) — area's own `(ID:<uuid>)`
+   suffix after `"Location: <name>"`.
+3. `Area#describe` (`lib/dmud/area.rb:143`) — per-item `(ID:<uuid>)` suffix
+   in the contents listing.
+4. `Gate#enter` (`lib/dmud/gate.rb:194`) —
+   `"You have entered the '<name>' Gate [<connection_label>]"`.
+5. `Gate#enter` (`lib/dmud/gate.rb:213`) —
+   `"You have exited the '<name>' Gate [<connection_label>]"` (inside
+   `Gate#enter`, right before committing the move).
+6. `Player#query` (`lib/dmud/player.rb:141`) — `"Input: '<input>'"`.
+7. `Player#query` (`lib/dmud/player.rb:149`) —
+   `"Processing command '<key>'..."`.
+8. `Player#query` (`lib/dmud/player.rb:151`) — `"  MATCH!!! (...)"`.
+9. `Player#query` (`lib/dmud/player.rb:156`) — `"  No match (...)"`.
+10. `Player#command` (`lib/dmud/player.rb:186`) —
+    `"Moving to Area '<target>'"`.
+11. `Session#exit_cleanly` (`lib/dmud/session.rb:144`) — EOF/`Interrupt`
+    debug dump (reason or exception, backtrace, session/player/location state)
+    printed before the always-on goodbye line.
 
-Running with `ruby -d` (or setting `$DEBUG = true` directly) turns on all
-11. Everything that used to print regardless of `$DEBUG` (items 3 and 8
-above) is fixed; there is no longer a known always-on debug leak in this
-codebase.
+Running with `ruby -d` (or setting `$DEBUG = true`) enables all 11.
 
 ## Example world walkthrough (`examples/example_world.rb`)
 
-`examples/example_world.rb` is the only example in the repo, run with
-`ruby -Ilib examples/example_world.rb` (development) or directly once the
-gem is installed and a copy of the script is available (it is not shipped
-inside the installed gem itself — see the
-[README](../README.md#as-an-installed-gem)). It builds the same five-area
-house as the old `test_game.rb`, with plain positional constructor calls
-(no more `name = "Foyer"` fake-keyword style) and new, player-facing gate
-names:
+`examples/example_world.rb` is the repo's example world script. It uses
+`require 'dmud'`, `include DMUD`, and strict keyword-argument constructors
+across a `Realm` (`Trammell House`), one `Region` (`House`), five `Area`s,
+four `Gate`s, one `Player` (`Leeroy Jenkins`), and a `Session`:
 
 ```mermaid
-flowchart LR
-    Lobby["Game Lobby (never entered via Area#enter)"]
-    Foyer["Foyer"]
-    GrandHall["Grand Hall"]
-    Stairs["Stairs"]
-    SecretRoom["Secret Room"]
+flowchart TB
+    subgraph Realm["Realm: Trammell House"]
+        subgraph Region["Region: House"]
+            Lobby["Game Lobby (default_start: true)"]
+            Foyer["Foyer"]
+            GrandHall["Grand Hall"]
+            Stairs["Stairs"]
+            SecretRoom["Secret Room"]
 
-    Lobby <-- "Front Door (Lobby side hidden)" --> Foyer
-    Foyer <-- "Grand Archway" --> GrandHall
-    Foyer <-- "Spiral Staircase" --> Stairs
-    Foyer <-- "Hidden Passage (Secret Room side hidden)" --> SecretRoom
+            Lobby <-- "Front Door (Lobby: visible=false, enterable=false)" --> Foyer
+            Foyer <-- "Grand Archway" --> GrandHall
+            Foyer <-- "Spiral Staircase" --> Stairs
+            Foyer <-- "Hidden Passage (Secret Room: visible=false, enterable=true)" --> SecretRoom
+        end
+    end
 ```
 
-| Link | Gate name (was, before this batch) |
-| --- | --- |
-| Game Lobby <-> Foyer | `Front Door` (`Game Entrance`) |
-| Foyer <-> Grand Hall | `Grand Archway` (`Foyer<>Grand Hall Gate`) |
-| Foyer <-> Stairs | `Spiral Staircase` (`Foyer<>Stairs Gate`) |
-| Foyer <-> Secret Room | `Hidden Passage` (`Foyer<>Secret Room Gate`) |
+| Link | Gate name | Endpoint flags (non-default side) |
+| --- | --- | --- |
+| Game Lobby <-> Foyer | `Front Door` | Lobby: `visible: false, enterable: false` (one-way exit into house) |
+| Foyer <-> Grand Hall | `Grand Archway` | Both sides default (`visible: true, enterable: true`) |
+| Foyer <-> Stairs | `Spiral Staircase` | Both sides default (`visible: true, enterable: true`) |
+| Foyer <-> Secret Room | `Hidden Passage` | Secret Room: `visible: false, enterable: true` (hidden but enterable) |
 
-Area names and the player name (`"Leeroy Jenkins"`) are unchanged. Build
-order is unchanged too: the entrance gate is linked to the Lobby (hidden
-side) before the Foyer (visible side), which is what makes the Lobby the
-gate's `@areas[0]` and makes the entrance workaround land new players in
-the Foyer (see [above](#the-game-entrance-gate-front-door)).
-
-Verified by running the example world directly: from the Lobby (the
-player's starting location), only `Foyer` is listed as an exit, and
-`move foyer` works, stepping through the Front Door. From the Foyer,
-`Grand Hall` and `Stairs` are listed (not `Secret Room`, not `Game Lobby`);
-`move secret room` still works despite not being listed, stepping through
-the Hidden Passage. `look` and `say hi` produce no visible output at all
-at any point (confirmed [#15](https://github.com/dtrammell/dmud/issues/15)
-is still open). An unrecognized command (`xyzzy`) now prints exactly
-`"Invalid Command"`. See the full transcript in the
-[README](../README.md#commands-you-can-type-today).
+On startup, `Session.new(player: player, realm: realm)` resolves the starting
+`Area` to `Game Lobby` (via `realm.default_start_area`), emits its room
+description immediately, and lists `Foyer` under `Exits:`. `move foyer`
+steps through the `Front Door` into the `Foyer`. From the `Foyer`, `Exits:`
+lists only `Grand Hall` and `Stairs`; `move game lobby` refuses cleanly
+because the Lobby side is `enterable: false`, while `move secret room`
+succeeds because the Secret Room side is `enterable: true`. See the exact
+captured transcript in the [README](../README.md#commands-you-can-type-today).
 
 ## A note on constructor arguments
 
-`examples/example_world.rb` no longer writes the misleading
-`name = "Foyer"` style that the original `test_game.rb` used — calls are now
-plain, ordinary positional arguments, e.g.
-`Area.new('Foyer', house, 'The Foyer is large and inviting...')`. That's a
-readability improvement, but it doesn't change the underlying issue: the
-constructors themselves (`Region.new`, `Area.new`, `Gate.new`,
-`MobileObject.new` and its subclasses, `Session.new`) still take plain
-positional arguments, not real Ruby keyword arguments, so argument order
-still matters and getting it wrong still fails silently rather than
-raising. See [#11](https://github.com/dtrammell/dmud/issues/11) (open) for
-the proposal to switch to real keyword arguments.
+All Milestone 1 constructors (`Realm.new`, `Region.new`, `Area.new`,
+`Gate.new`, `MobileObject.new` and its subclasses, `Session.new`) now use
+strict Ruby keyword arguments ([#11](https://github.com/dtrammell/dmud/issues/11),
+resolved). Passing positional or unknown keyword arguments raises
+`ArgumentError`. `DMUDObject.new` takes no arguments.

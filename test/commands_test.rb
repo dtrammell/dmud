@@ -1,7 +1,8 @@
 ###
 # Tests for the command seam: word boundaries, input stripping,
 # case-insensitivity, Invalid Command, Move where?, and no-op dispatch
-# for out-of-scope commands (#2, #4).
+# for out-of-scope commands (#2, #4) — migrated to the Milestone 1
+# DMUD::* fixture world (SE run #1697 Step 5 Unit 1B).
 ###
 
 require_relative 'test_helper'
@@ -24,10 +25,11 @@ class CommandsTest < DMUDTestCase
 	end
 
 	# TC-1502-039: leading/trailing spaces around a valid command still match.
-	# Derivation: RULING #1 applied to a two-area move.
+	# Derivation: RULING #1 applied to a two-area move through the Grand
+	# Archway.
 	def test_padded_valid_command_matches
 		world = fixture_world
-		messages = query_player(world[:player], '  move grand hall  ')
+		query_player(world[:player], '  move grand hall  ')
 		assert_equal world[:grand_hall], world[:player].location
 	end
 
@@ -41,8 +43,8 @@ class CommandsTest < DMUDTestCase
 	end
 
 	# TC-1502-041: mixed-case area name resolves with a lowercase keyword.
-	# Derivation: TC-023 (unchanged gate_lookup case-insensitivity on area
-	# names specifically).
+	# Derivation: TC-023 (unchanged resolve_move_target case-insensitivity
+	# on area names specifically).
 	def test_uppercase_area_name
 		world = fixture_world
 		query_player(world[:player], 'move GRAND HALL')
@@ -114,16 +116,27 @@ class CommandsTest < DMUDTestCase
 		assert_empty messages
 	end
 
-	# TC-1502-050: "move foyer" while in Foyer resolves through entrance gate.
-	# Derivation: derived from source order + ARCHITECTURE.md game-entrance
-	# mechanism; #13 out of scope.
+	# TC-1502-050 (MIGRATED per Legacy Test Migration Inventory):
+	# OLD: "move foyer" while in Foyer resolved through the entrance gate
+	#      and round-tripped with a step-through line.
+	# NEW (superseded by TC-1697-068): game_entrance is removed (#13) and
+	#      move resolution only matches connected NON-SOURCE Areas (unless a
+	#      1-area loop Gate is present), so "move foyer" while in Foyer
+	#      refuses cleanly in place with the not-accessible message and no
+	#      step-through output.
+	# Derivation: #32 Step 2 Design §2 (resolve_move_target skips the source
+	# Area) + RULING H2 pinned literal "Area '<target>' not accessible from
+	# here."
 	def test_move_foyer_while_in_foyer
 		world = fixture_world
-		entrance_gate = world[:foyer].gate_lookup('Foyer')
 		before = world[:player].location
 		messages = query_player(world[:player], 'move foyer')
 		assert_same before, world[:player].location
-		assert_includes messages, "You step through the #{entrance_gate.metadata[:name]}."
+		# The refusal message echoes the TYPED target verbatim (RULING H2 literal
+		# "Area '<target>' not accessible from here."; same verbatim echo as the
+		# legacy 'Dungeon'/'Café' cases), so it is lowercase 'foyer' here.
+		assert_includes messages, "Area 'foyer' not accessible from here."
+		refute messages.any? { |m| m.include?('You step through') }
 	end
 
 	# TC-1502-051: multi-word area name: "move Grand Hall".
@@ -135,8 +148,7 @@ class CommandsTest < DMUDTestCase
 	end
 
 	# TC-1502-052: nonexistent area name -> unchanged message.
-	# Derivation: class_player.rb existing literal string; #21 AC does not
-	# change it.
+	# Derivation: RULING H2 pinned literal in Player#command.
 	def test_nonexistent_area_name
 		world = fixture_world
 		messages = query_player(world[:player], 'move Dungeon')
@@ -144,7 +156,9 @@ class CommandsTest < DMUDTestCase
 	end
 
 	# TC-1502-053: hidden-but-reachable area from Foyer.
-	# Derivation: TC-024 + ARCHITECTURE.md Secret Room explanation.
+	# Derivation: TC-024 + #32 Q3 — a visible: false, enterable: true
+	# endpoint (Secret Room) is reachable by name but never listed in the
+	# Foyer's visible exits.
 	def test_hidden_area_reachable
 		world = fixture_world
 		query_player(world[:player], 'move Secret Room')
@@ -156,7 +170,7 @@ class CommandsTest < DMUDTestCase
 	end
 
 	# TC-1502-054: unicode in a nonexistent area name round-trips correctly.
-	# Derivation: extrapolated from TC-052's unchanged message format.
+	# Derivation: extrapolated from TC-052's pinned message format (RULING H2).
 	def test_unicode_area_name
 		world = fixture_world
 		messages = query_player(world[:player], 'move Café')
@@ -222,7 +236,7 @@ class CommandsTest < DMUDTestCase
 		[false, true].each do |debug|
 			original_debug = $DEBUG
 			$DEBUG = debug
-			messages = query_player(Player.new('Leeroy Jenkins', world[:foyer]), 'xyzzy')
+			messages = query_player(DMUD::Player.new(name: 'Leeroy Jenkins', location: world[:foyer]), 'xyzzy')
 			$DEBUG = original_debug
 			assert_equal ['Invalid Command'], messages
 		end
@@ -233,7 +247,7 @@ class CommandsTest < DMUDTestCase
 	def test_say_trailing_whitespace_no_op
 		world = fixture_world
 		['say', 'say  '].each do |input|
-			messages = query_player(Player.new('Leeroy Jenkins', world[:foyer]), input)
+			messages = query_player(DMUD::Player.new(name: 'Leeroy Jenkins', location: world[:foyer]), input)
 			assert_empty messages, "expected no output for '#{input}'"
 		end
 	end

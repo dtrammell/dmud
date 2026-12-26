@@ -1,5 +1,11 @@
 ###
 # Shared test helpers for the DMUD minitest suite.
+#
+# MILESTONE 1 MIGRATION (issue #32, SE run #1697, Step 5 Unit 1B): the
+# fixture world now uses the DMUD::* namespace and strict keyword
+# constructors per tests/TEST-CASES-ISSUE-32.md (Conventions section), and
+# query_player stubs the single shared input seam Player#prompt_input
+# (RULING H4) via the same Reline.readline stub as before.
 ###
 
 require 'minitest/autorun'
@@ -10,17 +16,17 @@ require 'timeout'
 # current working directory.
 require_relative '../lib/dmud'
 
-# Minimal TTY stand-in used by query_player so that Player#query follows
-# its interactive Reline.readline path while tests run with a stubbed
-# Reline.readline method.  Delegates output to the real stdout captured at
-# construction to avoid delegating back to itself.
+# Minimal TTY stand-in used by query_player so that Player#prompt_input
+# follows its interactive Reline.readline path while tests run with a
+# stubbed Reline.readline method.  Delegates output to the real stdout
+# captured at construction to avoid delegating back to itself.
 class FakeTTY
 	def initialize(real_stdout)
 		@real_stdout = real_stdout
 	end
 
 	def tty?
-		true
+		return true
 	end
 
 	def write(*args)
@@ -37,56 +43,91 @@ class FakeTTY
 end
 
 class DMUDTestCase < Minitest::Test
-	# Build the standard test fixture world described in
-	# tests/TEST-CASES-ISSUE-21.md.  Gates are attached to the Foyer in the
-	# same order as the example-world script:
-	#   1. entrance gate
-	#   2. Grand Hall gate
-	#   3. Stairs gate
-	#   4. Secret Room gate
+	# Build the Milestone 1 fixture world described in
+	# tests/TEST-CASES-ISSUE-32.md (Conventions section):
+	#   - DMUD::Realm "Aethelgard" with rules, a 5-entry setting_schema
+	#     (non-identity Rational gravity, Integer ambient_temp, Symbol
+	#     lighting enum, :boolean pvp_enabled, String biome_tag), and the
+	#     custom blocked_gate_message 'A shimmering ward bars the passage.'
+	#   - DMUD::Region "House" (gravity 2.5r, ambient_temp 72)
+	#   - Areas "Game Lobby" (default_start: true), "Foyer"
+	#     (gravity 0.75r), "Grand Hall", "Stairs", "Secret Room"
+	#   - Gates: Front Door (Lobby side visible: false AND enterable: false;
+	#     Foyer side visible/enterable), Grand Archway and Spiral Staircase
+	#     (both sides visible/enterable), Hidden Passage (Foyer side
+	#     visible/enterable; Secret Room side visible: false, enterable: true)
+	#   - DMUD::Player "Leeroy Jenkins" placed in the Foyer
 	#
 	# Returns a Hash with the created objects.
 	def fixture_world
-		house = Region.new('House')
+		realm = DMUD::Realm.new(
+			name: 'Aethelgard',
+			description: 'A small realm used as a test fixture.',
+			rules: { combat: :turn_based, max_inventory_depth: 4 },
+			setting_schema: {
+				gravity:      { type: Numeric, default: 1.25r, range: 0.25r..3.75r, area_override: true },
+				ambient_temp: { type: Integer, default: 68, range: -40..120, area_override: false },
+				lighting:     { type: Symbol, default: :dim, in: [:dark, :dim, :bright], area_override: true },
+				pvp_enabled:  { type: :boolean, default: true, area_override: true },
+				biome_tag:    { type: String, default: 'temperate', area_override: true }
+			},
+			blocked_gate_message: 'A shimmering ward bars the passage.'
+		)
+		house = DMUD::Region.new(
+			name: 'House',
+			realm: realm,
+			settings: { gravity: 2.5r, ambient_temp: 72 }
+		)
+		lobby      = DMUD::Area.new(name: 'Game Lobby', region: house, default_start: true)
+		foyer      = DMUD::Area.new(name: 'Foyer', region: house, settings: { gravity: 0.75r })
+		grand_hall = DMUD::Area.new(name: 'Grand Hall', region: house)
+		stairs     = DMUD::Area.new(name: 'Stairs', region: house)
+		secret_room = DMUD::Area.new(name: 'Secret Room', region: house)
 
-		# Entrance gate: Lobby linked first (hidden), Foyer linked second.
-		lobby = Area.new('Game Lobby')
-		entrance_gate = Gate.new('Entrance Gate')
-		entrance_gate.game_entrance = true
-		lobby.add_gate(entrance_gate, false)
+		front_door = DMUD::Gate.new(name: 'Front Door')
+		lobby.add_gate(front_door, visible: false, enterable: false)
+		foyer.add_gate(front_door, visible: true, enterable: true)
 
-		foyer = Area.new('Foyer', house, 'The Foyer.')
-		foyer.add_gate(entrance_gate)
+		arch_gate = DMUD::Gate.new(name: 'Grand Archway')
+		foyer.add_gate(arch_gate)
+		grand_hall.add_gate(arch_gate)
 
-		grand_hall = Area.new('Grand Hall', house, 'The Grand Hall.')
-		gh_gate = Gate.new('Grand Hall Gate')
-		foyer.add_gate(gh_gate)
-		grand_hall.add_gate(gh_gate)
+		stairs_gate = DMUD::Gate.new(name: 'Spiral Staircase')
+		foyer.add_gate(stairs_gate)
+		stairs.add_gate(stairs_gate)
 
-		stairs = Area.new('Stairs', house, 'The Stairs.')
-		s_gate = Gate.new('Stairs Gate')
-		foyer.add_gate(s_gate)
-		stairs.add_gate(s_gate)
+		hidden_gate = DMUD::Gate.new(name: 'Hidden Passage')
+		foyer.add_gate(hidden_gate)
+		secret_room.add_gate(hidden_gate, visible: false, enterable: true)
 
-		secret_room = Area.new('Secret Room', house, 'The Secret Room.')
-		sr_gate = Gate.new('Secret Room Gate')
-		foyer.add_gate(sr_gate)
-		secret_room.add_gate(sr_gate, false)
+		player = DMUD::Player.new(name: 'Leeroy Jenkins', location: foyer)
 
-		player = Player.new('Leeroy Jenkins', foyer)
-
-		{
-			lobby: lobby,
-			foyer: foyer,
-			grand_hall: grand_hall,
-			stairs: stairs,
+		return {
+			realm:       realm,
+			house:       house,
+			lobby:       lobby,
+			foyer:       foyer,
+			grand_hall:  grand_hall,
+			stairs:      stairs,
 			secret_room: secret_room,
-			entrance_gate: entrance_gate,
-			gh_gate: gh_gate,
-			s_gate: s_gate,
-			sr_gate: sr_gate,
-			player: player
+			front_door:  front_door,
+			arch_gate:   arch_gate,
+			stairs_gate: stairs_gate,
+			hidden_gate: hidden_gate,
+			player:      player
 		}
+	end
+
+	# Build a minimal empty Realm/Region pair for ad-hoc Area construction in
+	# tests that do not need the full fixture world.  Every DMUD::Area now
+	# requires a DMUD::Region (and transitively a DMUD::Realm) per issue #32
+	# Q2, so tests construct their scaffolding through this helper.
+	#
+	# Returns [realm, region].
+	def scaffold
+		realm = DMUD::Realm.new(name: 'Test Realm')
+		region = DMUD::Region.new(name: 'Test Region', realm: realm)
+		return [realm, region]
 	end
 
 	# Feed the given input string to the example world subprocess and return
@@ -125,13 +166,14 @@ class DMUDTestCase < Minitest::Test
 		player.define_singleton_method(:message) { |msg| messages << msg }
 
 		# Temporarily replace Reline.readline so tests can drive Player#query
-		# without a real TTY.  Minitest's Object#stub is not available on the
-		# Reline module, so we save and restore the original method manually.
+		# (via the shared Player#prompt_input seam, RULING H4) without a real
+		# TTY.  Minitest's Object#stub is not available on the Reline module,
+		# so we save and restore the original method manually.
 		original_readline = Reline.method(:readline)
 		Reline.define_singleton_method(:readline) { |*_args| input_line }
 
-		# Player#query branches on $stdout.tty?.  Swap in a fake TTY so the
-		# interactive Reline.readline branch runs and uses our stub.
+		# Player#prompt_input branches on $stdout.tty?.  Swap in a fake TTY so
+		# the interactive Reline.readline branch runs and uses our stub.
 		original_stdout = $stdout
 		$stdout = FakeTTY.new(original_stdout)
 		begin
