@@ -108,7 +108,12 @@ class StatelessGateTest < DMUDTestCase
 	end
 
 	# TC-1697-053: Gate has no per-traversal instance variables AFTER
-	# succeeding or failing traversals.  Derivation: AC-4 & #12.
+	# succeeding or failing traversals.  Derivation: AC-4 & #12.  Each
+	# failure part builds a fresh world AND a fresh player linked to that
+	# world's source Area, and asserts the exact branch refusal message, so
+	# every part provably exercises its own pre-flight branch (a stale
+	# player from another world would refuse earlier at the unlinked-source
+	# check and silently skip the branch under test).
 	def test_053_no_traversal_ivars_after_success_and_failures
 		# (a) successful traversal
 		gate, _a, _b = two_area_gate
@@ -116,30 +121,42 @@ class StatelessGateTest < DMUDTestCase
 		assert player.move(gate)
 		TRAVERSAL_IVARS.each { |ivar| refute_includes gate.instance_variables, ivar }
 
-		# (b) locked-gate failure
+		# (b) locked-gate failure — fresh player in the linked source Area.
 		_realm, region = scaffold
 		area_a = DMUD::Area.new(name: 'A', region: region)
 		area_b = DMUD::Area.new(name: 'B', region: region)
 		locked = DMUD::Gate.new(name: 'Vault', locked: true)
 		area_a.add_gate(locked)
 		area_b.add_gate(locked)
-		refute player.move(locked)
+		locked_player = DMUD::Player.new(name: 'Locked', location: area_a)
+		locked_messages = listen(locked_player)
+		refute locked_player.move(locked)
+		# Derivation: RULING H2 pinned literal "The <gate name> is locked."
+		assert locked_messages.any? { |m| m.include?('The Vault is locked.') }
 		TRAVERSAL_IVARS.each { |ivar| refute_includes locked.instance_variables, ivar }
 
-		# (c) traversable: false failure
+		# (c) traversable: false failure — fresh player in the linked source.
 		blocked = DMUD::Gate.new(name: 'Sealed', traversable: false)
 		area_a.add_gate(blocked)
 		area_b.add_gate(blocked)
-		player = DMUD::Player.new(name: 'Blocked', location: area_a)
-		refute player.move(blocked)
+		blocked_player = DMUD::Player.new(name: 'Blocked', location: area_a)
+		blocked_messages = listen(blocked_player)
+		refute blocked_player.move(blocked)
+		# Derivation: RULING H2 — traversable: false emits the source Realm's
+		# blocked_gate_message, here the default literal.
+		assert blocked_messages.any? { |m| m.include?('A mysterious barrier prevents you from passing.') }
 		TRAVERSAL_IVARS.each { |ivar| refute_includes blocked.instance_variables, ivar }
 
-		# (d) unenterable-endpoint failure
+		# (d) unenterable-endpoint failure — fresh player in the linked source.
 		one_way = DMUD::Gate.new(name: 'One Way')
 		area_a.add_gate(one_way)
 		area_b.add_gate(one_way, enterable: false)
-		player = DMUD::Player.new(name: 'Refused', location: area_a)
-		refute player.move(one_way)
+		refused_player = DMUD::Player.new(name: 'Refused', location: area_a)
+		refused_messages = listen(refused_player)
+		refute refused_player.move(one_way)
+		# Derivation: RULING H2 — unenterable endpoints are behavioral; the
+		# branch message is the "cannot be entered" refusal.
+		assert refused_messages.any? { |m| m.include?('cannot be entered') }
 		TRAVERSAL_IVARS.each { |ivar| refute_includes one_way.instance_variables, ivar }
 	end
 

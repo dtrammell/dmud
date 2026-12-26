@@ -131,7 +131,7 @@ class PreflightAndMultiGateTest < DMUDTestCase
 	# #17, Step 2 Design §2 default literal + §3 step 4.
 	def test_074_blocked_gate_message_default_and_custom
 		# World 1: default Realm message.
-		realm1, region1 = scaffold
+		_realm1, region1 = scaffold
 		a1 = DMUD::Area.new(name: 'A', region: region1)
 		b1 = DMUD::Area.new(name: 'B', region: region1)
 		g1 = DMUD::Gate.new(name: 'Sealed')
@@ -310,7 +310,7 @@ class PreflightAndMultiGateTest < DMUDTestCase
 
 		# gate_specific => false (step 6): abort before any movement and
 		# before the step-through line.
-		realm, region = scaffold
+		_realm, region = scaffold
 		source = DMUD::Area.new(name: 'Source', region: region)
 		other = DMUD::Area.new(name: 'Other', region: region)
 		spy = DeleteSpyArray.new
@@ -577,7 +577,11 @@ class PreflightAndMultiGateTest < DMUDTestCase
 		player.define_singleton_method(:prompt_input) { |prompt, add_history: false| '0' }
 		messages = listen(player)
 		refute player.move(world[:portal])
-		refute messages.empty?, 'expected a cancellation message'
+		# Derivation: RULING H2/H4 — the menu text AND the cancellation
+		# message are both delivered (menu first), so at least two
+		# player-facing messages with a non-empty final cancellation line.
+		assert_operator messages.size, :>=, 2, 'expected the menu plus a cancellation message'
+		refute messages.last.to_s.strip.empty?, 'expected a non-empty cancellation message'
 		assert_equal world[:hub], player.location
 		assert world[:hub].contents.include?(player)
 		refute messages.any? { |m| m.to_s.include?("\033[2J\033[H") }
@@ -595,7 +599,10 @@ class PreflightAndMultiGateTest < DMUDTestCase
 			messages = listen(player)
 			result = player.move(world[:portal])
 			refute result, "input #{input.inspect} should cancel"
-			refute messages.empty?, "input #{input.inspect}: expected a cancel/invalid message"
+			# Derivation: RULING H2/H4 — menu text plus a non-empty final
+			# cancellation/invalid message for every cancelling input.
+			assert_operator messages.size, :>=, 2, "input #{input.inspect}: expected the menu plus a cancel/invalid message"
+			refute messages.last.to_s.strip.empty?, "input #{input.inspect}: expected a non-empty cancel/invalid message"
 			assert_equal world[:hub], player.location, "input #{input.inspect}: stays in Hub"
 			assert world[:hub].contents.include?(player)
 			refute messages.any? { |m| m.to_s.include?("\033[2J\033[H") }, "input #{input.inspect}: no clear-screen"
@@ -612,7 +619,11 @@ class PreflightAndMultiGateTest < DMUDTestCase
 		player.define_singleton_method(:prompt_input) { |prompt, add_history: false| nil }
 		messages = listen(player)
 		refute player.move(world[:portal])
-		refute messages.empty?, 'expected a cancellation message'
+		# Derivation: RULING H2/H4 — EOF cancels via the same non-empty
+		# post-menu cancellation message as an explicit "0" (zero
+		# NoMethodError on the nil input).
+		assert_operator messages.size, :>=, 2, 'expected the menu plus a cancellation message'
+		refute messages.last.to_s.strip.empty?, 'expected a non-empty cancellation message'
 		assert_equal world[:hub], player.location
 		assert world[:hub].contents.include?(player)
 	end
@@ -622,7 +633,7 @@ class PreflightAndMultiGateTest < DMUDTestCase
 	# stdin.  Derivation: Q4 & Step 2 Design §3 step 5 (adversarial
 	# empty-menu edge).
 	def test_092_empty_menu_refuses_without_prompting
-		realm, region = scaffold
+		_realm, region = scaffold
 		hub = DMUD::Area.new(name: 'Hub', region: region)
 		hidden_room = DMUD::Area.new(name: 'Hidden Room', region: region)
 		sealed_room = DMUD::Area.new(name: 'Sealed Room', region: region)
@@ -734,7 +745,7 @@ class PreflightAndMultiGateTest < DMUDTestCase
 	# Area's contents are a DeleteSpyArray so any contents.delete call is
 	# counted.  Returns [player, gate, spy, source].
 	def build_preflight_failure(mode)
-		realm, region = scaffold
+		_realm, region = scaffold
 		source = DMUD::Area.new(name: 'Source', region: region)
 		other = DMUD::Area.new(name: 'Other', region: region)
 		spy = DeleteSpyArray.new

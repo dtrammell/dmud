@@ -111,6 +111,10 @@ module DMUD
 		# Raises: ArgumentError on an unknown key, a type mismatch, or an
 		# out-of-:range / out-of-:in value.
 		#
+		# WHY nil-tolerant bounds: an entry may explicitly declare `range: nil`
+		# or `in: nil` to mean "no bound" (Step 2 Design §2), so a present-but-nil
+		# bound must be skipped rather than NoMethodError'd.
+		#
 		# Shared by Region and Area so every tier validates against the same
 		# frozen schema (Q6, Step 2 Design §2).
 		def validate_setting_value!(key, value)
@@ -122,11 +126,20 @@ module DMUD
 					key, type.inspect, value.class
 				]
 			end
-			if entry.key?(:range) && !entry[:range].cover?(value)
+			if entry.key?(:range) && !entry[:range].nil? && !entry[:range].cover?(value)
 				raise ArgumentError, "Setting '%s' value is outside its :range" % key
 			end
-			if entry.key?(:in) && !entry[:in].include?(value)
-				raise ArgumentError, "Setting '%s' value is not in its :in set" % key
+			if entry.key?(:in) && !entry[:in].nil?
+				# WHY is_a?(Enumerable) and not respond_to?(:include?): String answers
+				# include? with substring semantics without being Enumerable, so a
+				# non-Enumerable :in like 'abc' must be rejected outright
+					# (TC-1697-012).
+				unless entry[:in].is_a?(Enumerable)
+					raise ArgumentError, ":in for '%s' must be an Enumerable set" % key
+				end
+				unless entry[:in].include?(value)
+					raise ArgumentError, "Setting '%s' value is not in its :in set" % key
+				end
 			end
 			return true
 		end
@@ -136,6 +149,10 @@ module DMUD
 		# Whether a schema :type declaration is one of the supported forms:
 		# a Ruby Class or Module (Numeric, Integer, Symbol, String, ...) or
 		# the special :boolean marker for true/false.
+		#
+		# Inputs: type => the declared :type value from a schema entry.
+		# Output: true when the type can be validated against, false when a
+		# schema entry carrying it must be rejected as invalid.
 		def self.valid_setting_type?(type)
 			return true if type == :boolean
 			return true if type.is_a?(Class) || type.is_a?(Module)
@@ -143,7 +160,14 @@ module DMUD
 		end
 
 		# Whether a concrete value satisfies a schema :type declaration.
-		# :boolean accepts ONLY true or false; Class/Module types use is_a?.
+		#
+		# Inputs:
+		#   type  => the declared :type value (a Class, Module, or :boolean)
+		#   value => the candidate setting value
+		# Output: true when the value conforms; :boolean accepts ONLY true
+		# or false (never truthy stand-ins), and Class/Module types use
+		# is_a? (so Integer rejects Rational/Float even though both are
+		# Numeric).
 		def self.setting_value_matches_type?(type, value)
 			if type == :boolean
 				return value == true || value == false
@@ -153,7 +177,9 @@ module DMUD
 
 		# Validate an entire setting_schema and return it deep-frozen.
 		#
-		# Inputs: schema => Hash of Symbol => definition Hash.
+		# Inputs: schema => Hash of Symbol => definition Hash.  A definition
+		# may explicitly declare `range: nil` / `in: nil` for "no bound"
+		# (Step 2 Design §2).
 		# Output: the validated schema, deep-frozen.
 		# Raises: ArgumentError on any malformed definition — a non-Symbol
 		# key, a non-Hash entry, a missing :type or :default, an invalid
@@ -175,12 +201,17 @@ module DMUD
 				unless setting_value_matches_type?(type, default)
 					raise ArgumentError, "Default for '%s' fails its own :type" % key
 				end
-				if entry.key?(:range)
+				# WHY nil-tolerant: `range: nil` / `in: nil` mean "no bound".
+				if entry.key?(:range) && !entry[:range].nil?
 					raise ArgumentError, ":range for '%s' must be a Range" % key unless entry[:range].is_a?(Range)
 					raise ArgumentError, "Default for '%s' is outside :range" % key unless entry[:range].cover?(default)
 				end
-				if entry.key?(:in)
-					raise ArgumentError, ":in for '%s' must be an Enumerable set" % key unless entry[:in].respond_to?(:include?)
+				if entry.key?(:in) && !entry[:in].nil?
+					# WHY is_a?(Enumerable) and not respond_to?(:include?): String
+					# answers include? with substring semantics without being
+					# Enumerable, so a non-Enumerable :in like 'abc' must be
+					# rejected outright (TC-1697-012).
+					raise ArgumentError, ":in for '%s' must be an Enumerable set" % key unless entry[:in].is_a?(Enumerable)
 					raise ArgumentError, "Default for '%s' is not in :in" % key unless entry[:in].include?(default)
 				end
 				if entry.key?(:area_override)

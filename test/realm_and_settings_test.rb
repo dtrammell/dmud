@@ -97,6 +97,30 @@ class RealmAndSettingsTest < DMUDTestCase
 		end
 	end
 
+	# TC-1697-012 (companion): explicit nil bounds are accepted and a
+	# non-Enumerable :in is rejected.  Derivation: Step 2 Design §2 —
+	# `range: nil` / `in: nil` mean "no bound" and must construct cleanly;
+	# :in must be an Enumerable set, so a String like 'abc' (which answers
+	# include? with substring semantics without being Enumerable) is an
+	# invalid definition, per TC-1697-012 #10's non-Enumerable rule.
+	def test_012b_explicit_nil_bounds_and_string_in_rejected
+		realm = DMUD::Realm.new(name: 'NilBounds', setting_schema: {
+			gravity: { type: Numeric, default: 1.25r, range: nil, in: nil, area_override: true }
+		})
+		region = DMUD::Region.new(name: 'R', realm: realm)
+		area = DMUD::Area.new(name: 'A', region: region)
+		# With nil bounds, any type-conforming value passes (no range/in
+		# checks to fail) — the schema literal declares them absent.
+		assert area.set_setting(:gravity, 9.9r)
+		assert_equal 9.9r, area.effective_setting(:gravity)
+
+		assert_raises(ArgumentError) do
+			DMUD::Realm.new(name: 'Bad', setting_schema: {
+				lighting: { type: String, default: 'x', in: 'abc' }
+			})
+		end
+	end
+
 	# TC-1697-013: all five schema types accept valid values and reject type
 	# mismatches.  Derivation: Step 2 Design §2 — :boolean accepts only
 	# true/false; Class/Module types use is_a?.

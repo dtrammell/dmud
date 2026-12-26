@@ -32,6 +32,9 @@ class ConstructionTest < DMUDTestCase
 	# idempotently").
 	def test_region_defaults_and_duplicate_add_area
 		realm, _region = scaffold
+		# Derivation: ARCHITECTURE.md Region section — the unchanged default
+		# display name is 'New Region' when name: is omitted.
+		assert_equal 'New Region', DMUD::Region.new(realm: realm).metadata[:name]
 		r = DMUD::Region.new(name: 'Reg', realm: realm)
 		assert_equal 'Reg', r.metadata[:name]
 

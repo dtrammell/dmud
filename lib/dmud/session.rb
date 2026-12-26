@@ -85,7 +85,11 @@ module DMUD
 				# still listed even though moving into it will refuse, while
 				# visible: false endpoints (like the one-way Game Lobby side
 				# of the Front Door) are omitted entirely.
-				message = "Exits:\n"
+				#
+				# WHY String.new: the message is mutated with << below, and under
+				# Ruby's chilled-string literals a bare literal would emit
+				# "literal string will be frozen in the future" warnings under -w.
+				message = String.new("Exits:\n")
 				@player.location.gates.each do | gate |
 					gate.areas.each do | area |
 						if area[:visible]

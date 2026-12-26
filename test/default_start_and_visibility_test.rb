@@ -189,19 +189,27 @@ class DefaultStartAndVisibilityTest < DMUDTestCase
 		pit.add_gate(chute, visible: true, enterable: true)
 		player = DMUD::Player.new(name: 'Dropper', location: ledge)
 
-		messages = listen(player)
 		assert player.move(chute)
 		assert_equal pit, player.location
 		refute ledge.contents.include?(player)
 		assert pit.contents.include?(player)
 
-		messages2 = listen(player)
+		messages = listen(player)
 		refute player.move(chute)
-		refute messages2.empty?, 'expected a non-empty refusal message'
-		refute messages2.any? { |m| m.include?('You step through') }
+		refute messages.empty?, 'expected a non-empty refusal message'
+		refute messages.any? { |m| m.include?('You step through') }
 		assert_equal pit, player.location
 		assert pit.contents.include?(player)
 		assert_equal [], ledge.contents
+
+		# Same reverse refusal through the query seam (`move ledge`): the
+		# visible Ledge endpoint resolves as a move target but refuses because
+		# it is enterable: false (TC-1697-067 step 2).
+		messages = query_player(player, 'move ledge')
+		refute messages.empty?, 'expected a non-empty refusal message'
+		refute messages.any? { |m| m.include?('You step through') }
+		assert_equal pit, player.location
+		assert pit.contents.include?(player)
 	end
 
 	# TC-1697-068: "move foyer" while already in Foyer refuses cleanly

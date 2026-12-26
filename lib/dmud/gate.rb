@@ -107,19 +107,23 @@ module DMUD
 				return false
 			end
 
-			# Pre-flight 2: the traveler's current Area must be linked to this
+			# Pre-flight 2: a Gate with no Areas configured has nowhere to go.
+			# WHY this runs before the linked-source check: with zero Areas the
+			# linked check would refuse first and dead-code the 0-area branch —
+			# the emptiness refusal is the truer message (Step 2 Design §3
+			# step 3, TC-1697-078).
+			if @areas.count < 1
+				object.message "This Gate has no connected Areas."
+				return false
+			end
+
+			# Pre-flight 3: the traveler's current Area must be linked to this
 			# Gate.  A bad link is a refusal, never an unhandled exception
 			# raised mid-gameplay (#14, TC-1697-079).
 			source_area = object.location
 			linked = source_area && @areas.any? { |entry| entry[:object].equal?(source_area) }
 			unless linked
 				object.message "You are not on a side of this Gate that you can traverse."
-				return false
-			end
-
-			# Pre-flight 3: a Gate with no Areas configured has nowhere to go.
-			if @areas.count < 1
-				object.message "This Gate has no connected Areas."
 				return false
 			end
 
@@ -246,7 +250,11 @@ module DMUD
 				object.message "It cannot choose a destination on its own."
 				return nil
 			end
-			menu = "Choose a destination:\n"
+			# WHY String.new: the menu is mutated with << below, and under
+			# Ruby's chilled-string literals a bare literal would emit
+			# "literal string will be frozen in the future" warnings under -w
+			# (same discipline as Area#describe's buffer).
+			menu = String.new("Choose a destination:\n")
 			candidates.each_with_index do | entry, index |
 				menu << "  %d) %s\n" % [ index + 1, entry[:object].metadata[:name] ]
 			end

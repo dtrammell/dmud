@@ -96,12 +96,18 @@ module DMUD
 		# Inputs:
 		#   prompt      => String shown to the player
 		#   add_history => whether the line enters Reline history
-		# Output: the entered String (without its line terminator), or nil
-		# at EOF.
+		# Output: the entered line WITHOUT its line terminator in BOTH
+		# branches — Reline.readline already strips the terminator, and the
+		# non-TTY branch chomps it — or nil at EOF.
 		# Side effects: prints the prompt and reads a line from $stdin.
 		#
 		# WHY branch on $stdout.tty?: Reline needs a real terminal; on a
 		# pipe it emits ENOTTY noise, so the plain gets path is used instead.
+		#
+		# WHY chomp in the non-TTY branch: $stdin.gets keeps its trailing
+		# newline, which would otherwise leak into the $DEBUG "Input: '%s'"
+		# line and into command matching downstream; chomping makes both
+		# branches return the same shape.
 		def prompt_input(prompt, add_history: false)
 			if $stdout.tty?
 				return Reline.readline(prompt, add_history)
@@ -110,7 +116,7 @@ module DMUD
 			line = $stdin.gets
 			# End the prompt line now that input has been read.
 			puts
-			return line
+			return line.nil? ? nil : line.chomp
 		end
 
 		# Query the player for a command, match it against the command index,

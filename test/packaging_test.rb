@@ -11,7 +11,7 @@ class PackagingTest < DMUDTestCase
 	# TC-1502-107: gem build dmud.gemspec succeeds.
 	# Derivation: #20 AC "gem build ... works locally".
 	def test_gem_build_succeeds
-		stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
+		_stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
 		assert status.success?, "gem build failed: #{stderr}"
 		assert Dir.glob('dmud-*.gem').any?, 'expected a .gem file to be produced'
 	ensure
@@ -23,7 +23,7 @@ class PackagingTest < DMUDTestCase
 	def test_gem_install_into_isolated_home
 		gem_file = build_gem
 		Dir.mktmpdir do |gem_home|
-			stdout, stderr, status = Open3.capture3(
+			_stdout, stderr, status = Open3.capture3(
 				'gem', 'install', '--install-dir', gem_home, gem_file, '--no-document'
 			)
 			assert status.success?, "gem install failed: #{stderr}"
@@ -125,13 +125,13 @@ class PackagingTest < DMUDTestCase
 	private
 
 	def build_gem
-		stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
+		_stdout, stderr, status = Open3.capture3('gem', 'build', 'dmud.gemspec')
 		assert status.success?, "gem build failed: #{stderr}"
 		Dir.glob('dmud-*.gem').first
 	end
 
 	def install_gem(gem_file, gem_home)
-		stdout, stderr, status = Open3.capture3(
+		_stdout, stderr, status = Open3.capture3(
 			'gem', 'install', '--install-dir', gem_home, gem_file, '--no-document'
 		)
 		assert status.success?, "gem install failed: #{stderr}"
