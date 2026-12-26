@@ -115,8 +115,15 @@ class RealmAndSettingsTest < DMUDTestCase
 		assert_equal 9.9r, area.effective_setting(:gravity)
 
 		assert_raises(ArgumentError) do
+			# WHY default: 'a' (a substring of 'abc') and not an outsider like
+			# 'x': String answers include? with substring semantics, so if the
+			# guard were weakened back to respond_to?(:include?) the membership
+			# check `'abc'.include?('a')` would pass and the definition would be
+			# ACCEPTED.  A substring default isolates the is_a?(Enumerable)
+			# guard as the only rejection path, so this kill-check dies if the
+			# guard is ever regressed (TC-1697-012 #10 rule).
 			DMUD::Realm.new(name: 'Bad', setting_schema: {
-				lighting: { type: String, default: 'x', in: 'abc' }
+				lighting: { type: String, default: 'a', in: 'abc' }
 			})
 		end
 	end

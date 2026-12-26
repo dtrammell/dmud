@@ -133,7 +133,7 @@ module DMUD
 				# WHY is_a?(Enumerable) and not respond_to?(:include?): String answers
 				# include? with substring semantics without being Enumerable, so a
 				# non-Enumerable :in like 'abc' must be rejected outright
-					# (TC-1697-012).
+				# (TC-1697-012).
 				unless entry[:in].is_a?(Enumerable)
 					raise ArgumentError, ":in for '%s' must be an Enumerable set" % key
 				end
