@@ -2,7 +2,7 @@
 
 > **Scope of this document — target design, not current code:**
 > - **[docs/ARCHITECTURE.md](ARCHITECTURE.md)** documents the engine **as implemented today** on `main` (`c4dd16d`): a single-process, single-terminal Ruby gem (`lib/dmud/*.rb`) with no networking, inventory containers, or cryptographic verification yet.
-> - **`docs/DESIGN.md` (this file)** records the **settled target architecture** from design discussions with Dustin Trammell (I)ruid) in November–December 2026, cross-linked to the [issue tracker](https://github.com/dtrammell/dmud/issues) ([#10](https://github.com/dtrammell/dmud/issues/10)–[#27](https://github.com/dtrammell/dmud/issues/27)). **None of the target features described below are implemented in `lib/dmud/` yet.**
+> - **`docs/DESIGN.md` (this file)** records the **settled target architecture** from design discussions with Dustin Trammell (I)ruid) in November–December 2026, cross-linked to the [issue tracker](https://github.com/dtrammell/dmud/issues) ([#10](https://github.com/dtrammell/dmud/issues/10)–[#30](https://github.com/dtrammell/dmud/issues/30)). **None of the target features described below are implemented in `lib/dmud/` yet.**
 > - **[docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md)** and [Section 6](#6-world-building-api-direction--open-design-questions) below track **still-open design questions** and current code quirks separately from settled architectural rulings.
 
 Note on packaging: `docs/DESIGN.md` is repository design documentation and is intentionally omitted from `dmud.gemspec`'s packaged file list (which ships only `lib/**/*.rb`, `LICENSE`, `README.md`, `docs/ARCHITECTURE.md`, and `docs/KNOWN_ISSUES.md`).
@@ -83,7 +83,7 @@ To support local environmental variety across `Region`s and `Area`s without allo
 
 ## 2. Client / Node Split, Non-Blocking `Session`s, & Concurrency
 
-**Tracked in:** [#16](https://github.com/dtrammell/dmud/issues/16), [#17](https://github.com/dtrammell/dmud/issues/17), [#19](https://github.com/dtrammell/dmud/issues/19) (with integrity links to [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27))
+**Tracked in:** [#16](https://github.com/dtrammell/dmud/issues/16), [#17](https://github.com/dtrammell/dmud/issues/17), [#19](https://github.com/dtrammell/dmud/issues/19), [#22](https://github.com/dtrammell/dmud/issues/22), [#30](https://github.com/dtrammell/dmud/issues/30) (with integrity links to [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27), [#29](https://github.com/dtrammell/dmud/issues/29))
 
 On `main` today (`c4dd16d`), `Session#initialize` enters an infinite blocking `loop` (with a hardcoded `sleep 1` per turn), `Player#query` reads directly from `$stdin` via `Reline.readline`, and `Gate#enter` writes raw ANSI clear-screen bytes into player messages ([docs/ARCHITECTURE.md](ARCHITECTURE.md#session-libdmudsessionrb)). The target architecture splits terminal presentation cleanly from the world simulation.
 
@@ -131,6 +131,24 @@ flowchart LR
     AreaA x-- "Cross-Node Gate (renders Realm barrier flavor)" --x AreaC
 ```
 
+### Designer-Registered Custom Commands (Option A — settled 2026-12-26)
+
+World builders can register custom commands (e.g., `"pull lever"`) scoped to specific tiers of the world hierarchy ([#22](https://github.com/dtrammell/dmud/issues/22)):
+
+1. **Scope lookup precedence:** Dispatch searches `Area -> Region -> Realm -> Node -> built-ins` and stops on the first matching command. The `Client`'s `Reline` prompt uses scope-aware tab completion reflecting the player's current effective command set.
+2. **Controlled built-in shadowing:** In-world built-ins (`look`, `say`, `move`) **may** be shadowed by scoped designer commands (for example, overriding `look` in a pitch-black room). **Protected `Client`/escape/integrity commands** — `quit`/disconnect, local cryptographic `inventory` manifest audits, and client display settings ([#19](https://github.com/dtrammell/dmud/issues/19)) — execute locally inside `Client` and are **non-shadowable**.
+3. **Client-side player macros:** Player-defined macros (the legacy `:custom` stub in `Player#command`) live strictly in `Client`, expanding client-side into standard command text before transmission so untrusted player code never executes on a `Node`.
+4. **Consensus sandbox:** Arbitrary `Node`-local Ruby command blocks may freely drive flavor output, room/puzzle state, `Gate` locks, and non-portable local props. Any mutation to portable items, consensus stats, or currency must invoke canonical `Realm` rule transitions ([#23](https://github.com/dtrammell/dmud/issues/23), [#29](https://github.com/dtrammell/dmud/issues/29)) rather than bypassing them.
+
+### Internal Rust `libp2p` Sidecar (`dmud-p2p`), Remote `Gate` Addressing, & Canonical Encoding (Option B — settled 2026-12-26)
+
+DMUD separates networking transport mechanics from the Ruby simulation engine via a bundled sidecar daemon ([#30](https://github.com/dtrammell/dmud/issues/30)):
+
+- **Bundled sidecar daemon:** DMUD bundles an internal Rust `libp2p` sidecar daemon (`dmud-p2p`, modeled on Starbitrage's `sbd`; no standalone public RubyGem is published). Ruby `Node` and `Client` processes talk to `dmud-p2p` over a local Unix Domain Socket at `~/.dmud/p2p.sock` (mode `0600`).
+- **Zero-Rust local dev mode:** Because `Session`s are transport-agnostic ([#16](https://github.com/dtrammell/dmud/issues/16)), local development, single-host play, and `rake test` run over in-process/local sockets without requiring `dmud-p2p` or a Rust toolchain.
+- **Remote `Gate` addressing:** Cross-Node `Gate` endpoints address targets as `{ realm_id, peer_id, region_id, gate_id, hint_multiaddrs }`, where `peer_id` is authoritative via Kademlia DHT and relay circuits and `hint_multiaddrs` serve only as connection hints.
+- **Canonical wire encoding:** All signed envelopes, [#27](https://github.com/dtrammell/dmud/issues/27) Merkle manifests, [#23](https://github.com/dtrammell/dmud/issues/23) provenance events, and [#29](https://github.com/dtrammell/dmud/issues/29) RNG commitments serialize with **RFC 8785 JCS (JSON Canonicalization Scheme)** so signatures and hashes remain bit-for-bit identical across implementations and peer `Node`s.
+
 ---
 
 ## 3. Gate Traversal & Arity Rules
@@ -164,7 +182,7 @@ All three non-empty `Gate` arities are intentionally kept in the architecture (s
 
 ## 4. Recursive `Container` Model, Merkle Manifests, & Three-Party Handoff
 
-**Tracked in:** [#19](https://github.com/dtrammell/dmud/issues/19), [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27) (preserving [#14](https://github.com/dtrammell/dmud/issues/14) and using [#16](https://github.com/dtrammell/dmud/issues/16) standby `Session`s)
+**Tracked in:** [#19](https://github.com/dtrammell/dmud/issues/19), [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27), [#29](https://github.com/dtrammell/dmud/issues/29), [#30](https://github.com/dtrammell/dmud/issues/30) (preserving [#14](https://github.com/dtrammell/dmud/issues/14) and using [#16](https://github.com/dtrammell/dmud/issues/16) standby `Session`s)
 
 On `main` today (`c4dd16d`), `Area@contents` is a flat Ruby `Array`, `Player` has no inventory structure (`inventory` is a no-op stub, [#15](https://github.com/dtrammell/dmud/issues/15)), and `Item` has no containment or serialization model. For distributed cross-Node travel, DMUD unifies containment under a recursive Merkle-hashed `Container` tree paired with an atomic three-party handoff protocol.
 
@@ -175,7 +193,7 @@ On `main` today (`c4dd16d`), `Area@contents` is a flat Ruby `Array`, `Player` ha
 
 ### Bottom-up Merkle manifest tree (`SHA-256` + `Ed25519`) ([#19](https://github.com/dtrammell/dmud/issues/19), [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27))
 
-Each node in a `Player`'s containment tree serializes deterministically into a canonical manifest, hashed bottom-up with `SHA-256` and signed with `Ed25519` (matching Ruby's `digest`/`openssl` stdlib and `libp2p` key primitives):
+Each node in a `Player`'s containment tree serializes deterministically using **RFC 8785 JCS** ([#30](https://github.com/dtrammell/dmud/issues/30)) into a canonical manifest, hashed bottom-up with `SHA-256` and signed with `Ed25519` (matching Ruby's `digest`/`openssl` stdlib and `libp2p` key primitives):
 
 1. **Leaf `Item` manifest:** Commits to `(schema_version, object_id, realm_id, archetype, attributes, provenance)` -> `item_hash = SHA-256(canonical_item)`.
 2. **Intermediate `Container` manifest:** Commits to the container's own item/slot metadata plus the **ordered list of child `manifest_hash` digests** -> `container_hash = SHA-256(canonical_container)`.
@@ -256,6 +274,27 @@ sequenceDiagram
     Note over Client,NodeB: Standby Session on B promotes to Active; Session on A demotes to Standby
 ```
 
+### Inventory & Tier Stat Modifier Rollups (Augmented Treap — design reference, 2026-12-20)
+
+To compute derived character stats deterministically across equipped gear, `Region`/`Area` environmental modifiers, and buffs without equip-order exploits ([#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27)), modifiers are stored in an **augmented Treap** over associative affine transformations `f(x) = a*x + b`:
+
+- **Canonical BST ordering:** Nodes are keyed by `(Realm_precedence_tier, object_id)`, enforcing a single canonical application order across gear, environmental tier modifiers, and buffs regardless of equip or entry order (`O(log N)` updates, `O(1)` root reads, zero equip-order exploits).
+- **Deterministic heap priority:** Heap priorities are derived from `SHA-256(object_id)` so tree shape is deterministic and independent of insertion history.
+- **Exact arithmetic (no floats):** Coefficients `(a, b)` **must** use Ruby exact `Rational`s or fixed-point integers — never IEEE-754 floats — so affine composition `(f2 ∘ f1)(x) = (a2*a1)*x + (a2*b1 + b2)` stays bit-for-bit associative across rotations and across peer `Node`s.
+
+### Anti-Collusion Provenance (Option A — settled 2026-12-26) & Cooperative Verifiable RNG (settled 2026-12-26)
+
+Three-party handoffs ([#27](https://github.com/dtrammell/dmud/issues/27)) stop a rogue `Node` from mutating state *against* a `Player`'s will, but do not by themselves stop a **colluding `Player` and friendly `Node`** from minting unearned valid-schema loot or currency. DMUD closes that gap with lightweight per-player provenance chains, bounded `Realm` faucets, and pipelined verifiable RNG ([#23](https://github.com/dtrammell/dmud/issues/23), [#29](https://github.com/dtrammell/dmud/issues/29)):
+
+1. **Per-`Player` hash-chained provenance log (`player_seq`):** Consensus-affecting deltas (portable loot, XP/stats, currency, two-party trades) append signed, RFC 8785 JCS-canonical ([#30](https://github.com/dtrammell/dmud/issues/30)) events to the `Player`'s own hash-linked chain rather than requiring a global live blockchain or live witness quorum per drop.
+2. **`Realm` faucet & rate budgets:** `Realm` schemas bound portable minting tiers and rates per depth and peer-timestamped epoch. Unlimited non-portable/cosmetic local props remain allowed as long as they cannot cross `Node`s or buff consensus stats.
+3. **Cooperative `Client` + `Node` Verifiable RNG ([#29](https://github.com/dtrammell/dmud/issues/29)):** DMUD uses a pipelined **reverse hash-chain commit-reveal** protocol:
+   - At `Session` establishment (rotated every `K` rolls, e.g., `K = 1000`), `Node` and `Client` commit signed reverse hash-chain tips `N_K = SHA-256^K(seed_N)` and `C_K = SHA-256^K(seed_C)`.
+   - On roll `i`, `Client` signs `(session_id, player_seq, roll_seq, action_digest, C_{K-i})` inside the command packet (zero extra RTT).
+   - `Node` verifies `SHA-256(C_{K-i}) == C_{K-i+1}`, reveals `N_{K-i}`, and derives the roll via `HMAC-SHA256` with rejection sampling — mixing `peer_epoch_entropy` on portable loot mints and `C1 || C2 || N` for PvP.
+   - Because `N_{K-i}` is uniquely pinned by `N_{K-i+1}`, dropping the connection cannot force a different re-roll on reconnect.
+4. **Fraud proofs & peer reputation:** Invalid provenance or RNG commitments fail handoff at receiving `Node B` (leaving the traveler in the source `Area` with the `Realm`'s barrier flavor, [#14](https://github.com/dtrammell/dmud/issues/14)) and yield a self-contained signed fraud proof that peers can share for reputation enforcement.
+
 ---
 
 ## 5. Generative Areas Mode
@@ -312,8 +351,5 @@ The items below are **explicitly not settled yet**. Keep them separate from the 
 | **Developer tutorial & generated API docs** | [#10](https://github.com/dtrammell/dmud/issues/10) | Writing the hands-on *"Build your first world"* guide and API reference once [#11](https://github.com/dtrammell/dmud/issues/11)'s keyword-argument DSL settles. |
 | **Built-in `say`, `look`, and `inventory`** | [#15](https://github.com/dtrammell/dmud/issues/15) | Concrete output formatting and behavior for room-scoped speech (`say`/`yell`), room/target inspection (`look`), and recursive `Container` display (`inventory`). |
 | **Unused-field disposition** | [#17](https://github.com/dtrammell/dmud/issues/17) | `Area@proximity` (`:local`) is superseded by transport-agnostic `Session`s and cross-Node `Gate` endpoints (slated for removal/replacement), while `Gate@locked` / `@traversable` and `MobileObject@movable` / `@carryable` still need public accessors and enforcement rules wired into traversal and `Container` operations. |
-| **Custom command precedence, shadowing, & macros** | [#22](https://github.com/dtrammell/dmud/issues/22) | While the four world/host tiers (`Area`, `Region`, `Realm`, `Node`) are settled, exact lookup precedence across those scopes, whether designer commands may shadow built-in commands (e.g., overriding `look` in a dark room), remote execution sandboxing guarantees, and how player-defined macros (the existing `:custom` stub) relate remain open. |
-| **`libp2p` transport binding & remote `Gate` addressing** | [#16](https://github.com/dtrammell/dmud/issues/16), [#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27) | How Ruby `Node`s and `Client`s bind to `libp2p` (native Ruby implementation, FFI, or local daemon), peer discovery, URI/multiaddr addressing for cross-Node `Gate` endpoints, and final canonical wire encoding choice (RFC 8785 JCS JSON vs. deterministic CBOR). |
-| **Anti-collusion item & currency provenance** | [#23](https://github.com/dtrammell/dmud/issues/23) | Three-party handoffs ([#27](https://github.com/dtrammell/dmud/issues/27)) prevent a rogue `Node` from altering state *against* a `Player`'s will, but preventing a **colluding `Player` and friendly `Node`** from minting unearned valid-schema loot or currency ("loot-faucet" attacks) still needs design around `Realm` drop budgets, item provenance chains, minting authority, and peer auditing/reputation. |
 | **Installer config format & `bin/` wrappers** | [#25](https://github.com/dtrammell/dmud/issues/25) | The two-directory convention is set — user-chosen visible install path (default `~/dmud/` for `<install>/gems`, worlds, logs) plus fixed hidden `~/.dmud/` for persistent config, `Ed25519` keys ([#23](https://github.com/dtrammell/dmud/issues/23), [#27](https://github.com/dtrammell/dmud/issues/27)), and display preferences ([#19](https://github.com/dtrammell/dmud/issues/19)) — while the `~/.dmud/config` file format (YAML, TOML, or Ruby), `bin/` wrapper scripts (`dmud`, `dmud-node`), and interaction with standalone `gem install dmud` remain open. |
 | **Generative persistence & stratum caps** | [#26](https://github.com/dtrammell/dmud/issues/26) | On-disk persistence format for permanently materialized `Area`s, template DSL syntax, and hard caps on `Area`s per `Region`/depth (sealing dead ends vs. closing frontiers with 1-area loop `Gate`s). |

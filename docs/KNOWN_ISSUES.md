@@ -122,21 +122,21 @@ open design questions.
 - **Designer-registered custom commands with scope**
   ([#22](https://github.com/dtrammell/dmud/issues/22), open). A proposed
   API for world builders to register commands (e.g. `"pull lever"`) with
-  scope-aware tab completion. This is a different feature from the
-  existing, still-empty `:custom` dispatch stub in `Player#command`, which
-  was left as a placeholder for a possible future *player*-macro system
-  rather than *designer*-defined commands. `Realm` is now settled as a new
-  root tier above `Region` (`Realm` -> `Region` -> `Area`, plus physical
-  `Node` hosting — see [docs/DESIGN.md](DESIGN.md#1-world-hierarchy--rule-tiers-realm---region---area-plus-node)),
-  so candidate command scopes span `Area`, `Region`, `Realm`, and `Node`;
-  lookup precedence and built-in command shadowing remain open.
-- **Cryptographic cross-node rule enforcement**
+  scope-aware tab completion. Scope lookup precedence
+  (`Area -> Region -> Realm -> Node -> built-ins`), controlled in-world
+  shadowing (with protected `Client` commands non-shadowable),
+  `Client`-side player macros (the legacy `:custom` stub), and the
+  `Node` consensus sandbox are settled — see
+  [docs/DESIGN.md](DESIGN.md#2-client--node-split-non-blocking-sessions--concurrency).
+- **Cryptographic cross-node rule enforcement & anti-collusion provenance**
   ([#23](https://github.com/dtrammell/dmud/issues/23), open). Provable,
   consistent rule application across independent DMUD nodes in the planned
-  distributed model (fixed `Realm` core rulesets with schema-bounded
-  `Region`/`Area` overrides, and three-party integrity with `Player`
-  `Client` participation — see [docs/DESIGN.md](DESIGN.md)); anti-collusion
-  item/currency provenance remains open.
+  distributed model: fixed `Realm` core rulesets with schema-bounded
+  `Region`/`Area` overrides, three-party integrity with `Player`
+  `Client` participation, per-`Player` `player_seq` hash-chained
+  provenance logs, `Realm` faucet/rate budgets, and signed fraud proofs
+  on invalid handoff — see
+  [docs/DESIGN.md](DESIGN.md#4-recursive-container-model-merkle-manifests--three-party-handoff).
 - **Interactive/unattended installer and `~/.dmud/` layout**
   ([#25](https://github.com/dtrammell/dmud/issues/25), open). An installer
   that prompts for a visible install directory (default `~/dmud/`, for
@@ -148,10 +148,26 @@ open design questions.
   difficulty across depth-changing `Gate`s using a deterministic two-phase
   TinyKeep graph-skeleton adaptation
   ([docs/DESIGN.md](DESIGN.md#5-generative-areas-mode)).
-- **Recursive `Container` Merkle manifests and atomic cross-node handoff**
+- **Recursive `Container` Merkle manifests, Treap stat rollups, and atomic cross-node handoff**
   ([#27](https://github.com/dtrammell/dmud/issues/27), open). Unifying
   `Player`, container `Item`, and `Area` containment under a bottom-up
-  `SHA-256` Merkle manifest tree with a lease-bounded `PREPARE -> ACCEPT
+  `SHA-256` Merkle manifest tree, augmented-Treap stat modifier rollups
+  over exact affine transformations, and a lease-bounded `PREPARE -> ACCEPT
   -> COMMIT` handoff handshake co-signed by the `Player`'s `Ed25519`
   `Client` keypair
   ([docs/DESIGN.md](DESIGN.md#4-recursive-container-model-merkle-manifests--three-party-handoff)).
+- **Cooperative `Client` + `Node` verifiable RNG**
+  ([#29](https://github.com/dtrammell/dmud/issues/29), open). Pipelined
+  reverse hash-chain commit-reveal RNG (`N_K`, `C_K`, `HMAC-SHA256`
+  with rejection sampling) folded into command packets with zero extra RTT,
+  mixing `peer_epoch_entropy` on portable loot mints and `C1 || C2 || N`
+  for PvP
+  ([docs/DESIGN.md](DESIGN.md#4-recursive-container-model-merkle-manifests--three-party-handoff)).
+- **Internal Rust `libp2p` sidecar daemon (`dmud-p2p`), remote `Gate` addressing, and RFC 8785 JCS encoding**
+  ([#30](https://github.com/dtrammell/dmud/issues/30), open). Bundled
+  Rust `libp2p` sidecar talking to Ruby `Node`/`Client` over
+  `~/.dmud/p2p.sock` (with zero-Rust local dev mode), authoritative
+  `peer_id` remote `Gate` addressing, and RFC 8785 JCS canonical JSON
+  serialization across signed envelopes, manifests, provenance events, and
+  RNG commitments
+  ([docs/DESIGN.md](DESIGN.md#2-client--node-split-non-blocking-sessions--concurrency)).
