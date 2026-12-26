@@ -132,8 +132,9 @@ module DMUD
 			# a single line and no literal "\n" characters appear in the output.
 			puts
 
-			# Read Player input.  prompt_input returns nil on EOF; Session#start
-			# handles EOF before calling query, so a nil here is defensive only.
+			# Read Player input.  On interactive TTYs, prompt_input returning nil
+			# (reported as :eof to Session#start) is the primary Ctrl-D EOF path
+			# (#33); non-TTY pipes pre-check $stdin.eof? before calling query.
 			input = self.prompt_input("%s: Command> " % @metadata[:name], add_history: true)
 			return :eof if input.nil?
 

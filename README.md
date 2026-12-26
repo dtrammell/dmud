@@ -1,47 +1,73 @@
 # DMUD — Distributed Multi-User Dungeon
 
 DMUD is Dustin Trammell's Ruby world-building project: a gem of plain Ruby
-classes (`Region`, `Area`, `Gate`, `MobileObject`, `Session`, ...) that a
-developer composes into a MUD-style game world, the way
-`examples/example_world.rb` does.
+classes under `module DMUD` (`DMUD::Realm`, `DMUD::Region`, `DMUD::Area`,
+`DMUD::Gate`, `DMUD::MobileObject`, `DMUD::Session`, ...) that a developer
+composes into a MUD-style game world, the way `examples/example_world.rb`
+does.
 
 **Distributed networking is planned, not implemented.** The name describes
 where the project is going: multiple game servers linked by `Gate`s
 over [libp2p](https://libp2p.io/) via an internal Rust sidecar daemon
 (`dmud-p2p`, [#30](https://github.com/dtrammell/dmud/issues/30); not yet
-integrated — no networking code exists in this repo). **Today, DMUD runs as a single-player game in one
-terminal.** You build a world in a Ruby script that requires the `dmud` gem,
-run that script, and play it yourself from the same process, as
-`examples/example_world.rb` does.
+integrated — no networking code exists in this repo). **Today, DMUD runs as a
+single-player game in one terminal.** You build a world in a Ruby script that
+requires the `dmud` gem, run that script, and play it yourself from the same
+process, as `examples/example_world.rb` does.
 
-This README describes what exists in the code right now, including its
-rough edges. See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for a full list
-of quirks and bugs, and the [issue tracker](https://github.com/dtrammell/dmud/issues)
-for everything that's tracked.
+This README describes what exists in the code right now (including Milestone 1:
+[#32](https://github.com/dtrammell/dmud/issues/32) and
+[#33](https://github.com/dtrammell/dmud/issues/33)), including its remaining
+rough edges. See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for the current
+list of limitations and planned work, and the
+[issue tracker](https://github.com/dtrammell/dmud/issues) for everything
+that's tracked.
 
 ## Core concepts
 
-- **`DMUDObject`** — the root class of every DMUD object. It assigns every
-  instance a random UUID (`id`) and nothing else; every other class
-  inherits from it.
-- **`Region`** — a named container that groups `Area`s together for
-  organizational purposes (a server will usually have one).
-- **`Area`** — a single place in the game (a room, a field, a grove) with a
-  name, a description, a list of connecting `Gate`s, and a list of objects
-  currently inside it.
-- **`Gate`** — a link between two (or, in a one-area case, back to the same)
-  `Area`s that an object passes through to travel between them; it's what
-  MUD players usually call an "exit."
-- **`MobileObject`** — the base class, defined in
-  [`lib/dmud/mobile_object.rb`](lib/dmud/mobile_object.rb), for anything that exists
-  inside an `Area` and has a location: its subclasses are `Player` (a human
-  player, with command parsing and a Reline prompt), `NPC` (a non-player
-  character), `MOB` (a monster), and `Item` (a carryable object).
-- **`Session`** — ties one `Player` to a running game loop: it prints the
-  current area's exits, asks the player for a command, and repeats.
+Every engine class lives inside `module DMUD` (zero top-level engine constants
+leak into `Object`). World scripts `require 'dmud'` and either qualify names
+(`DMUD::Area`, ...) or `include DMUD`.
+
+- **`DMUD::DMUDObject`** — the root class of every DMUD object. It assigns
+  every instance a random UUID (`id`) and accepts no constructor arguments;
+  every other class inherits from it.
+- **`DMUD::Realm`** — the root world container owning `Region`s (and through
+  them `Area`s). Holds immutable, deep-frozen core `rules`, a validated and
+  deep-frozen `setting_schema` bounding `Region` and `Area` tier settings,
+  the Realm's unique `default_start_area`, and `blocked_gate_message` (flavor
+  shown when a linked `Gate` is not traversable).
+- **`DMUD::Region`** — a named container belonging to a required `realm:`
+  (`DMUD::Realm`) that groups `Area`s together and may carry schema-validated
+  `settings`.
+- **`DMUD::Area`** — a single place in the game (a room, a field, a grove)
+  belonging to a required `region:` (`DMUD::Region`, exposing `.realm`
+  transitively), with optional `settings` overrides (for schema keys declaring
+  `area_override: true`), a `default_start` flag (at most one per `Realm`),
+  a list of connecting `Gate`s with per-endpoint `visible:`/`enterable:`
+  flags, and a list of objects currently inside it.
+- **`DMUD::Gate`** — a stateless link between `Area`s in the same `Realm`
+  that an object passes through to travel between them; it's what MUD players
+  usually call an "exit." Supports 1-area loops, 2-area standard exits, and
+  `>2`-area hubs/portals (with an interactive numbered menu for `Player`s),
+  and exposes runtime-mutable `visible`, `traversable`, and `locked` flags.
+- **`DMUD::MobileObject`** — the base class, defined in
+  [`lib/dmud/mobile_object.rb`](lib/dmud/mobile_object.rb), for anything that
+  exists inside an `Area` and has a location, with runtime-mutable `movable`
+  and `carryable` flags. Its subclasses are `DMUD::Player` (a human player,
+  with command parsing and a Reline prompt; default `carryable: false`),
+  `DMUD::NPC` (non-player character; default `carryable: false`), `DMUD::MOB`
+  (monster; default `carryable: false`), and `DMUD::Item` (default
+  `carryable: true`).
+- **`DMUD::Session`** — ties one `DMUD::Player` to a game loop: resolves
+  the starting `Area` (`start_location:` -> `realm.default_start_area` ->
+  `player.location`), places the player cleanly, prints the current area's
+  visible exits, asks for a command, and repeats. Defaults to
+  `autostart: true`; pass `autostart: false` for non-blocking inspection or
+  testing.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full class
-reference, constructor arguments, a movement sequence diagram, and a
+reference, exact keyword-argument signatures, movement sequence diagram, and a
 walkthrough of the example world.
 
 ## Requirements
@@ -77,16 +103,15 @@ ruby -Ilib examples/example_world.rb
 
 `-Ilib` puts the repo's own `lib/` on the load path, so
 `examples/example_world.rb`'s `require 'dmud'` finds the gem's code without
-installing anything. Unlike the old flat-file layout, it no longer matters
-which directory you run this from — `require_relative` inside `lib/`
-resolves relative to the files themselves, not your current directory.
+installing anything. `require_relative` inside `lib/` resolves relative to
+the files themselves, so it does not matter which directory you run this from.
 
 ### As an installed gem
 
 ```bash
 gem build dmud.gemspec
 gem install ./dmud-0.0.1.gem
-ruby -e "require 'dmud'; puts DMUDObject.new.id"
+ruby -e "require 'dmud'; puts DMUD::DMUDObject.new.id"
 ```
 
 Both `gem build` and `gem install` work locally, and once installed,
@@ -98,14 +123,15 @@ and a versioning policy are explicitly out of scope for now (tracked in
 **`examples/example_world.rb` itself is not packaged into the installed
 gem** — `dmud.gemspec`'s file list only ships `lib/**/*.rb` plus `LICENSE`,
 `README.md`, `docs/ARCHITECTURE.md`, and `docs/KNOWN_ISSUES.md`
-(`docs/DESIGN.md` is repository design documentation). To run the example world against an installed
-gem rather than `-Ilib`, keep a copy of `examples/example_world.rb` from a
-clone (it only needs `require 'dmud'` to find the installed gem).
+(`docs/DESIGN.md` is repository design documentation). To run the example world
+against an installed gem rather than `-Ilib`, keep a copy of
+`examples/example_world.rb` from a clone (it only needs `require 'dmud'` to
+find the installed gem).
 
-Either way, you'll see the current area described, an `Exits:` list, and a
+Either way, you'll see the starting area described, an `Exits:` list, and a
 prompt:
 
-```
+```text
 Leeroy Jenkins: Command> 
 ```
 
@@ -113,12 +139,12 @@ Leeroy Jenkins: Command>
 
 | You type | Matches | What happens right now |
 | --- | --- | --- |
-| `move <area>`, `m <area>`, `go <area>`, `walk <area>`, `run <area>` | `:move` | Looks up a `Gate` to the named area from where you are and, if found, moves you there. Matching is now case-insensitive and happens on a word boundary, so bare `move` (with nothing after it) matches the command but prints exactly `"Move where?"` instead of silently failing or crashing. |
+| `move <area or gate>`, `m ...`, `go ...`, `walk ...`, `run ...` | `:move` | Resolves a connected non-source `Area` name directly (skipping the current `Area` except on 1-area loop `Gate`s) or a connected `Gate` name (opening a numbered destination menu on `>2`-area `Gate`s). Respects `MobileObject#movable`, `Gate#traversable`, `Gate#locked`, and per-endpoint `enterable:`. Bare `move` prints exactly `"Move where?"`. |
 | `say <text>`, `s <text>`, `talk <text>`, `yell <text>` | `:say` | Recognized (including bare `say` with nothing after it) but **still does nothing** — no message is sent anywhere ([#15](https://github.com/dtrammell/dmud/issues/15)). |
 | `look`, `l`, `inspect` | `:look` | Recognized, including the bare word with nothing after it, but **still does nothing**; it does not re-print the room ([#15](https://github.com/dtrammell/dmud/issues/15)). |
 | `i`, `inventory` | `:inventory` | Recognized, including bare `i`/`inventory`, but **still does nothing** ([#15](https://github.com/dtrammell/dmud/issues/15)). |
-| anything else | — | Prints exactly `"Invalid Command"`. Matching now stops at the first command whose pattern matches the (whitespace-stripped) input, so a command is only ever dispatched once. |
-| Ctrl-D (EOF) | — | Prints `"Farewell, <your name>."` and exits with status `0`. With `$DEBUG` on (`ruby -d`), it first prints `"EOF (end of input)"`, a backtrace, and the session/player state, then the goodbye line. |
+| anything else | — | Prints exactly `"Invalid Command"`. Matching stops at the first command whose pattern matches the (whitespace-stripped) input, so a command is only ever dispatched once. |
+| Ctrl-D (EOF) | — | Prints `"Farewell, <your name>."` and exits with status `0`. On interactive TTYs, `Reline.readline` returns `nil` (reported by `Player#query` as `:eof`); on non-TTY pipes, `Session#start` pre-checks `!$stdin.tty? && $stdin.eof?` ([#33](https://github.com/dtrammell/dmud/issues/33)). With `$DEBUG` on (`ruby -d`), it first prints `"EOF (end of input)"`, a backtrace, and the session/player state, then the goodbye line. |
 | Ctrl-C (Interrupt) | — | Same clean exit as EOF: goodbye and status `0`; with `$DEBUG` on, the `Interrupt` exception and its backtrace print first, then state, then goodbye. |
 
 A word-boundary match means `lookout`, `items`, and `moved` do **not** match
@@ -128,15 +154,21 @@ Command"` instead of being swallowed by a stray prefix match. Debug output
 entered/exited lines) only prints when `$DEBUG` is on — see
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#the-debug-flag).
 
-A worked example, from a real run (`ruby -Ilib examples/example_world.rb`,
-piped commands `move foyer`, `look`, `say hi`, `move secret room`, `xyzzy`, then
-EOF). The only editing done to this transcript is stripping the ANSI
-clear-screen escape bytes that `Gate#enter` sends at the start of each
-traversal, so it's readable in Markdown — everything else, including the
-fact that `look` and `say hi` produce no visible output at all, is exactly
-what printed:
+A worked example, from a real run (`printf 'move foyer\nlook\nsay hi\nmove secret room\nxyzzy\n' | ruby -Ilib examples/example_world.rb`).
+The only editing done to this transcript is removing the ANSI clear-screen line
+(`\033[2J\033[H\n`) that `Gate#enter` sends at the start of each traversal, so
+it's readable in Markdown — everything else, including the initial `Game Lobby`
+description and the fact that `look` and `say hi` produce no visible output at
+all, is exactly what printed:
 
-```
+```text
+Location: Game Lobby
+
+You stand in the Game Lobby.  A Front Door leads into the house.
+
+Game Lobby contains:
+  * Leeroy Jenkins
+
 Exits:
   > Foyer
 
@@ -185,17 +217,31 @@ Farewell, Leeroy Jenkins.
 ## Writing your own world
 
 There is no tutorial yet ([#10](https://github.com/dtrammell/dmud/issues/10),
-still deferred). The public constructors (`Area.new`, `Gate.new`,
-`Region.new`, `MobileObject.new` and its subclasses, `Session.new`) take
-plain **positional** arguments — unlike the old `test_game.rb`,
-`examples/example_world.rb` no longer writes calls in the misleading
-`name = "Foyer"` fake-keyword style, but the constructors themselves still
-don't accept real keyword arguments, so argument order still matters and
-there's still no error if you get it wrong
-([#11](https://github.com/dtrammell/dmud/issues/11), open). Until there's a
-tutorial, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-`examples/example_world.rb` itself, which is the only working example
-world in the repo.
+still open, now unblocked). All public constructors (`Realm.new`,
+`Region.new`, `Area.new`, `Gate.new`, `MobileObject.new` and its
+subclasses, and `Session.new`) now use **strict Ruby keyword arguments**
+([#11](https://github.com/dtrammell/dmud/issues/11), resolved) — passing
+positional or unknown keyword arguments raises `ArgumentError`:
+
+```ruby
+require 'dmud'
+include DMUD
+
+realm  = Realm.new(name: 'Trammell House')
+house  = Region.new(name: 'House', realm: realm)
+lobby  = Area.new(name: 'Game Lobby', region: house, default_start: true)
+foyer  = Area.new(name: 'Foyer', region: house)
+door   = Gate.new(name: 'Front Door')
+lobby.add_gate(door, visible: false, enterable: false)
+foyer.add_gate(door, visible: true, enterable: true)
+
+player = Player.new(name: 'Leeroy Jenkins', location: lobby)
+Session.new(player: player, realm: realm)
+```
+
+Until there's a tutorial, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+`examples/example_world.rb` itself, which is the working example world in the
+repo.
 
 ## Development
 
@@ -205,29 +251,32 @@ rake test
 ```
 
 `rake test` (the Rakefile's default task) runs the full `test/` suite under
-minitest; it passed cleanly here (114 runs, 5173 assertions, 0 failures,
-0 errors) on Ruby 4.0.5 with minitest 6.1.0. The suite includes a
-regression test for every fixed issue plus an end-to-end test that pipes
-commands into the example world and checks both its output and its exit
-code.
+minitest; it passed cleanly here (215 runs, 13603 assertions, 0
+failures, 0 errors) on Ruby 4.0.5 with minitest 6.1.0. (Run plain `rake test`
+rather than `bundle exec rake test`, because Bundler's `RUBYOPT` interferes
+with the isolated `GEM_HOME` packaging subprocess tests.) The suite covers
+namespace isolation, `Realm` schema/tier settings, strict keyword DSL,
+stateless atomic `Gate`s, arities, visibility/enterability flags, `$DEBUG`
+gating, piped EOF/SIGINT handling, real-PTY interactive TTY EOF/Ctrl-C
+([#33](https://github.com/dtrammell/dmud/issues/33)), and gem packaging.
 
 ## More documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — class-by-class reference
-  (with `lib/dmud/` file paths), the movement sequence, the `Gate` model,
-  command matching, the `Session` loop and its exit handling, the
-  `$DEBUG` flag, and a map of the example world.
-- [docs/DESIGN.md](docs/DESIGN.md) — settled target architecture from the
-  Nov–Dec 2026 design discussions (`Realm`/`Region`/`Area` hierarchy and
-  `Node` hosting, `Client`/`Node` split, custom commands, `dmud-p2p`
-  sidecar/JCS wire encoding, `Gate` traversal invariants, recursive
-  `Container` Merkle manifests, Treap stat rollups, three-party handoffs,
-  anti-collusion provenance, cooperative verifiable RNG, and generative
-  `Area`s), separated from current code and
-  still-open questions.
-- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — current limitations and
-  quirks, grouped by area, each linking to its tracked issue.
+  (with `lib/dmud/` file paths and exact keyword signatures), the `Realm` /
+  `Region` / `Area` tier schema, the stateless `Gate` pre-flight sequence,
+  command matching, the `Session` loop and TTY/pipe exit handling, the
+  `$DEBUG` flag sites, and a map of the example world.
+- [docs/DESIGN.md](docs/DESIGN.md) — target architecture from the Nov–Dec 2026
+  design discussions (showing which Milestone 1 foundations are now implemented
+  and what remains planned for Milestones 2–4: `Client`/`Node` split, custom
+  commands, `dmud-p2p` sidecar/JCS wire encoding, recursive `Container`
+  Merkle manifests, Treap stat rollups, three-party handoffs, anti-collusion
+  provenance, cooperative verifiable RNG, and generative `Area`s).
+- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — remaining limitations,
+  quirks, and planned design work, grouped by area, each linking to its
+  tracked issue.
 - [Issue tracker](https://github.com/dtrammell/dmud/issues) — the full,
-  up-to-date list, including feature requests like real keyword arguments
-  ([#11](https://github.com/dtrammell/dmud/issues/11)) and the planned
-  tutorial ([#10](https://github.com/dtrammell/dmud/issues/10)).
+  up-to-date list, including the planned tutorial
+  ([#10](https://github.com/dtrammell/dmud/issues/10)) and Milestone 2–4
+  design issues.
