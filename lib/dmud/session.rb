@@ -99,14 +99,30 @@ module DMUD
 				end
 				@player.message( message )
 
-				# If stdin has reached EOF, do not draw another prompt; exit cleanly.
-				if $stdin.eof?
+				# If stdin is a NON-TTY pipe that has reached EOF, do not draw
+				# another prompt; exit cleanly before the read.
+				#
+				# WHY the !$stdin.tty? guard (issue #33, SE #1697 Step 5 fix loop 3):
+				# IO#eof? on a real terminal device BLOCKS waiting for a byte
+				# before reporting anything, which hung the interactive game at
+				# the top of every turn — the prompt never drew.  Buffered pipes
+				# report EOF immediately, so the EOF check only belongs there;
+				# on a TTY the prompt must draw first, and interactive Ctrl-D is
+				# handled through the :eof result of #query below.
+				if !$stdin.tty? && $stdin.eof?
 					exit_cleanly( reason: "EOF (end of input)" )
 					return
 				end
 
-				# Get Player Input and Process it
-				@player.query
+				# Get Player Input and Process it.  On a TTY the prompt draws
+				# immediately inside query; an interactive Ctrl-D inside
+				# Reline.readline makes it return nil, which query reports as
+				# :eof — exit cleanly with status 0 (issue #33).
+				query_result = @player.query
+				if query_result == :eof
+					exit_cleanly( reason: "EOF (end of input)" )
+					return
+				end
 
 				sleep 1
 			end
