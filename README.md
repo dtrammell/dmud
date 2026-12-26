@@ -6,9 +6,10 @@ developer composes into a MUD-style game world, the way
 `examples/example_world.rb` does.
 
 **Distributed networking is planned, not implemented.** The name describes
-where the project is going: multiple game servers linked by `Gate`s, likely
-over [libp2p](https://libp2p.io/) (not yet integrated — no networking code
-exists in this repo). **Today, DMUD runs as a single-player game in one
+where the project is going: multiple game servers linked by `Gate`s
+over [libp2p](https://libp2p.io/) via an internal Rust sidecar daemon
+(`dmud-p2p`, [#30](https://github.com/dtrammell/dmud/issues/30); not yet
+integrated — no networking code exists in this repo). **Today, DMUD runs as a single-player game in one
 terminal.** You build a world in a Ruby script that requires the `dmud` gem,
 run that script, and play it yourself from the same process, as
 `examples/example_world.rb` does.
@@ -218,9 +219,11 @@ code.
   `$DEBUG` flag, and a map of the example world.
 - [docs/DESIGN.md](docs/DESIGN.md) — settled target architecture from the
   Nov–Dec 2026 design discussions (`Realm`/`Region`/`Area` hierarchy and
-  `Node` hosting, `Client`/`Node` split and concurrency, `Gate` traversal
-  invariants, recursive `Container` Merkle manifests and three-party
-  handoffs, and generative `Area`s), separated from current code and
+  `Node` hosting, `Client`/`Node` split, custom commands, `dmud-p2p`
+  sidecar/JCS wire encoding, `Gate` traversal invariants, recursive
+  `Container` Merkle manifests, Treap stat rollups, three-party handoffs,
+  anti-collusion provenance, cooperative verifiable RNG, and generative
+  `Area`s), separated from current code and
   still-open questions.
 - [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — current limitations and
   quirks, grouped by area, each linking to its tracked issue.
